@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher, F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     CallbackQuery,
@@ -15,7 +16,7 @@ from aiogram.types import (
     User,
 )
 
-from app.db import Database, get_db
+from app.db import DailyRoll, Database, get_db
 from app.messages import render_template
 from app.rolls import get_or_create_roll, today_in_timezone
 
@@ -83,16 +84,45 @@ async def send_roll(target: Message, user: User, db: Database) -> None:
             "chat": chat_title(target) or "",
         },
     )
-    image_path = result.roll.cat_image_path
-    if image_path and Path(image_path).exists():
-        await target.answer_photo(
-            FSInputFile(image_path),
-            caption=text,
-            parse_mode="HTML",
-            reply_markup=cat_keyboard(),
-        )
+    sent = await send_roll_photo(target, db, result.roll, text)
+    if sent:
         return
     await target.answer(text, parse_mode="HTML", reply_markup=cat_keyboard())
+
+
+async def send_roll_photo(
+    target: Message,
+    db: Database,
+    roll: DailyRoll,
+    text: str,
+) -> bool:
+    """Send the cat photo, reusing a stored Telegram file_id when possible."""
+    file_id = roll.cat_telegram_file_id
+    if file_id:
+        try:
+            await target.answer_photo(
+                file_id,
+                caption=text,
+                parse_mode="HTML",
+                reply_markup=cat_keyboard(),
+            )
+            return True
+        except TelegramBadRequest:
+            await db.set_cat_telegram_file_id(roll.cat_id, None)
+
+    image_path = roll.cat_image_path
+    if not image_path or not Path(image_path).exists():
+        return False
+
+    sent = await target.answer_photo(
+        FSInputFile(image_path),
+        caption=text,
+        parse_mode="HTML",
+        reply_markup=cat_keyboard(),
+    )
+    if sent.photo:
+        await db.set_cat_telegram_file_id(roll.cat_id, sent.photo[-1].file_id)
+    return True
 
 
 async def send_chat_board(target: Message, db: Database) -> None:

@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS cats (
     description TEXT NOT NULL DEFAULT '',
     weight INTEGER NOT NULL DEFAULT 1,
     image_path TEXT,
+    telegram_file_id TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
@@ -92,6 +93,7 @@ class Cat:
     description: str
     weight: int
     image_path: str | None
+    telegram_file_id: str | None
     enabled: bool
     sort_order: int
 
@@ -110,6 +112,7 @@ class DailyRoll:
     cat_name: str
     cat_description: str
     cat_image_path: str | None
+    cat_telegram_file_id: str | None
 
 
 def _now_iso() -> str:
@@ -123,6 +126,7 @@ def _row_to_cat(row: aiosqlite.Row) -> Cat:
         description=row["description"],
         weight=row["weight"],
         image_path=row["image_path"],
+        telegram_file_id=row["telegram_file_id"],
         enabled=bool(row["enabled"]),
         sort_order=row["sort_order"],
     )
@@ -142,6 +146,7 @@ def _row_to_roll(row: aiosqlite.Row) -> DailyRoll:
         cat_name=row["cat_name"],
         cat_description=row["cat_description"],
         cat_image_path=row["cat_image_path"],
+        cat_telegram_file_id=row["cat_telegram_file_id"],
     )
 
 
@@ -166,6 +171,7 @@ class Database:
     async def init(self) -> None:
         async with self.connect() as conn:
             await conn.executescript(SCHEMA)
+            await self._migrate(conn)
             for key, value in DEFAULT_SETTINGS.items():
                 await conn.execute(
                     "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
@@ -177,6 +183,12 @@ class Database:
                     (key, body),
                 )
             await conn.commit()
+
+    async def _migrate(self, conn: aiosqlite.Connection) -> None:
+        cursor = await conn.execute("PRAGMA table_info(cats)")
+        columns = {row["name"] for row in await cursor.fetchall()}
+        if "telegram_file_id" not in columns:
+            await conn.execute("ALTER TABLE cats ADD COLUMN telegram_file_id TEXT")
 
     async def get_setting(self, key: str, default: str = "") -> str:
         async with self.connect() as conn:
@@ -300,6 +312,10 @@ class Database:
                 """
                 UPDATE cats
                 SET name = ?, description = ?, weight = ?, image_path = ?,
+                    telegram_file_id = CASE
+                        WHEN image_path IS ? THEN telegram_file_id
+                        ELSE NULL
+                    END,
                     enabled = ?, sort_order = ?
                 WHERE id = ?
                 """,
@@ -308,10 +324,22 @@ class Database:
                     description,
                     max(1, weight),
                     image_path,
+                    image_path,
                     1 if enabled else 0,
                     sort_order,
                     cat_id,
                 ),
+            )
+            await conn.commit()
+
+    async def set_cat_telegram_file_id(
+        self, cat_id: int, telegram_file_id: str | None
+    ) -> None:
+        """Store or clear the Telegram file_id reused for later photo sends."""
+        async with self.connect() as conn:
+            await conn.execute(
+                "UPDATE cats SET telegram_file_id = ? WHERE id = ?",
+                (telegram_file_id, cat_id),
             )
             await conn.commit()
 
@@ -328,7 +356,8 @@ class Database:
             cursor = await conn.execute(
                 """
                 SELECT r.*, c.name AS cat_name, c.description AS cat_description,
-                       c.image_path AS cat_image_path
+                       c.image_path AS cat_image_path,
+                       c.telegram_file_id AS cat_telegram_file_id
                 FROM daily_rolls r
                 JOIN cats c ON c.id = r.cat_id
                 WHERE r.chat_id = ? AND r.user_id = ? AND r.roll_date = ?
@@ -378,7 +407,8 @@ class Database:
             cursor = await conn.execute(
                 """
                 SELECT r.*, c.name AS cat_name, c.description AS cat_description,
-                       c.image_path AS cat_image_path
+                       c.image_path AS cat_image_path,
+                       c.telegram_file_id AS cat_telegram_file_id
                 FROM daily_rolls r
                 JOIN cats c ON c.id = r.cat_id
                 WHERE r.chat_id = ? AND r.roll_date = ?
