@@ -1,5 +1,6 @@
 """Tests for admin login and message editing."""
 
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ from app.config import get_settings
 from app.db import reset_db_for_tests
 from app.web.app import create_web_app
 from fastapi.testclient import TestClient
+from PIL import Image
 
 
 @pytest.fixture
@@ -58,3 +60,29 @@ def test_admin_can_edit_cat_and_messages(client: TestClient):
     )
     assert saved.status_code == 200
     assert "Сообщения сохранены" in saved.text
+
+
+def test_uploaded_cat_image_becomes_sticker(client: TestClient, tmp_path: Path):
+    client.post("/login", data={"password": "secret-pass"}, follow_redirects=False)
+    source = BytesIO()
+    Image.new("RGB", (800, 420), (40, 90, 70)).save(source, format="JPEG")
+    source.seek(0)
+    created = client.post(
+        "/cats/new",
+        data={
+            "name": "Новый кот",
+            "description": "тест",
+            "weight": "1",
+            "sort_order": "1",
+            "enabled": "on",
+        },
+        files={"image": ("wide.jpg", source, "image/jpeg")},
+        follow_redirects=True,
+    )
+    assert created.status_code == 200
+    assert "512×512" in created.text
+    uploads = list((tmp_path / "uploads").glob("*.webp"))
+    assert len(uploads) == 1
+    with Image.open(uploads[0]) as image:
+        assert image.size == (512, 512)
+        assert image.format == "WEBP"

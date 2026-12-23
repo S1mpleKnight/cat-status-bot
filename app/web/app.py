@@ -16,6 +16,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import get_settings
 from app.db import get_db
+from app.images import prepare_sticker_image
 from app.messages import validate_template
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -82,18 +83,18 @@ def create_web_app() -> FastAPI:
         if upload is None or not upload.filename:
             return None
         content_type = upload.content_type or ""
-        suffix = ALLOWED_IMAGE_TYPES.get(content_type)
-        if suffix is None:
+        if content_type and content_type not in ALLOWED_IMAGE_TYPES:
             raise ValueError("Можно загрузить только JPG, PNG или WEBP.")
         data = await upload.read()
         if len(data) > MAX_IMAGE_BYTES:
             raise ValueError("Картинка больше 5 МБ.")
         if not data:
             return None
+        prepared = prepare_sticker_image(data)
         upload_dir = settings.upload_dir
         upload_dir.mkdir(parents=True, exist_ok=True)
-        path = upload_dir / f"{uuid.uuid4().hex}{suffix}"
-        path.write_bytes(data)
+        path = upload_dir / f"{uuid.uuid4().hex}.webp"
+        path.write_bytes(prepared)
         return str(path)
 
     @app.get("/login", response_class=HTMLResponse)
@@ -183,7 +184,7 @@ def create_web_app() -> FastAPI:
             enabled=enabled == "on",
             sort_order=sort_order,
         )
-        flash(request, "Кот добавлен.")
+        flash(request, _saved_cat_message("Кот добавлен.", image_path))
         return RedirectResponse("/cats", status_code=303)
 
     @app.get("/cats/{cat_id}", response_class=HTMLResponse)
@@ -239,7 +240,13 @@ def create_web_app() -> FastAPI:
             enabled=enabled == "on",
             sort_order=sort_order,
         )
-        flash(request, "Изменения сохранены. Бот подхватит их сразу.")
+        flash(
+            request,
+            _saved_cat_message(
+                "Изменения сохранены. Бот подхватит их сразу.",
+                uploaded,
+            ),
+        )
         return RedirectResponse("/cats", status_code=303)
 
     @app.post("/cats/{cat_id}/delete")
@@ -369,6 +376,13 @@ def create_web_app() -> FastAPI:
         return {"status": "ok"}
 
     return app
+
+
+def _saved_cat_message(prefix: str, image_path: str | None) -> str:
+    if image_path is None:
+        return prefix
+    size_kb = max(1, round(Path(image_path).stat().st_size / 1024))
+    return f"{prefix} Картинка подготовлена как стикер 512×512, {size_kb} КБ."
 
 
 def _is_relative_to(path: Path, root: Path) -> bool:
