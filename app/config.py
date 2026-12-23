@@ -1,3 +1,5 @@
+"""Application settings loaded from the environment and `.env`."""
+
 from functools import lru_cache
 from pathlib import Path
 

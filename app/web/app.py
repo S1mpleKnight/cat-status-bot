@@ -1,9 +1,11 @@
+"""FastAPI admin application for cats, messages, settings, and stats."""
+
 from __future__ import annotations
 
 import secrets
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Annotated
 from zoneinfo import available_timezones
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -54,12 +56,12 @@ def create_web_app() -> FastAPI:
     def is_logged_in(request: Request) -> bool:
         return bool(request.session.get("admin"))
 
-    def require_login(request: Request) -> Optional[RedirectResponse]:
+    def require_login(request: Request) -> RedirectResponse | None:
         if is_logged_in(request):
             return None
         return RedirectResponse("/login", status_code=303)
 
-    def reject_cross_site(request: Request) -> Optional[HTMLResponse]:
+    def reject_cross_site(request: Request) -> HTMLResponse | None:
         site = request.headers.get("sec-fetch-site")
         if site is not None and site not in {"same-origin", "none"}:
             return HTMLResponse("Forbidden", status_code=403)
@@ -68,7 +70,7 @@ def create_web_app() -> FastAPI:
     def flash(request: Request, message: str, error: bool = False) -> None:
         request.session["flash"] = {"message": message, "error": error}
 
-    def pop_flash(request: Request) -> Optional[dict]:
+    def pop_flash(request: Request) -> dict | None:
         return request.session.pop("flash", None)
 
     def render(request: Request, name: str, **context) -> HTMLResponse:
@@ -76,7 +78,7 @@ def create_web_app() -> FastAPI:
         context.setdefault("logged_in", is_logged_in(request))
         return templates.TemplateResponse(request, name, context)
 
-    async def save_upload(upload: Optional[UploadFile]) -> Optional[str]:
+    async def save_upload(upload: UploadFile | None) -> str | None:
         if upload is None or not upload.filename:
             return None
         content_type = upload.content_type or ""
@@ -159,8 +161,8 @@ def create_web_app() -> FastAPI:
         description: str = Form(""),
         weight: int = Form(1),
         sort_order: int = Form(0),
-        enabled: Optional[str] = Form(None),
-        image: Optional[UploadFile] = File(None),
+        enabled: str | None = Form(None),
+        image: Annotated[UploadFile | None, File()] = None,
     ):
         blocked = reject_cross_site(request)
         if blocked:
@@ -203,9 +205,9 @@ def create_web_app() -> FastAPI:
         description: str = Form(""),
         weight: int = Form(1),
         sort_order: int = Form(0),
-        enabled: Optional[str] = Form(None),
-        image: Optional[UploadFile] = File(None),
-        remove_image: Optional[str] = Form(None),
+        enabled: str | None = Form(None),
+        image: Annotated[UploadFile | None, File()] = None,
+        remove_image: str | None = Form(None),
     ):
         blocked = reject_cross_site(request)
         if blocked:
@@ -281,7 +283,10 @@ def create_web_app() -> FastAPI:
             if unknown:
                 flash(
                     request,
-                    f"В шаблоне «{TEMPLATE_LABELS[key]}» неизвестные поля: {', '.join(unknown)}.",
+                    (
+                        f"В шаблоне «{TEMPLATE_LABELS[key]}» неизвестные "
+                        f"поля: {', '.join(unknown)}."
+                    ),
                     error=True,
                 )
                 return RedirectResponse("/messages", status_code=303)
@@ -326,7 +331,7 @@ def create_web_app() -> FastAPI:
         return RedirectResponse("/settings", status_code=303)
 
     @app.get("/stats", response_class=HTMLResponse)
-    async def stats_page(request: Request, chat_id: Optional[int] = None):
+    async def stats_page(request: Request, chat_id: int | None = None):
         redirect = require_login(request)
         if redirect:
             return redirect

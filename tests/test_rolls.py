@@ -1,8 +1,9 @@
-from pathlib import Path
+"""Tests for daily rolls, templates, and default seeding."""
+
 import random
+from pathlib import Path
 
 import pytest
-
 from app.db import reset_db_for_tests
 from app.messages import render_template, validate_template
 from app.rolls import get_or_create_roll, pick_weighted_cat, today_in_timezone
@@ -23,7 +24,9 @@ def test_today_in_timezone_uses_calendar_date():
 
 
 def test_render_template_escapes_user_input():
-    text = render_template("{user} — {cat}", {"user": "<b>Ann</b>", "cat": "Сонный кот"})
+    text = render_template(
+        "{user} — {cat}", {"user": "<b>Ann</b>", "cat": "Сонный кот"}
+    )
     assert text == "&lt;b&gt;Ann&lt;/b&gt; — Сонный кот"
 
 

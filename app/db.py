@@ -1,11 +1,14 @@
+"""SQLite persistence for cats, daily rolls, settings, and message templates."""
+
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, AsyncIterator, Optional
+from typing import Any
 
 import aiosqlite
 
@@ -53,10 +56,7 @@ CREATE INDEX IF NOT EXISTS idx_rolls_cat ON daily_rolls(cat_id);
 """
 
 DEFAULT_TEMPLATES = {
-    "first_roll": (
-        "{user}, сегодня ты — <b>{cat}</b>!\n"
-        "{description}"
-    ),
+    "first_roll": ("{user}, сегодня ты — <b>{cat}</b>!\n{description}"),
     "repeat_roll": (
         "{user}, сегодня ты уже <b>{cat}</b>.\n"
         "Этот статус держится до полуночи.\n"
@@ -70,7 +70,8 @@ DEFAULT_TEMPLATES = {
     "stats_line": "• {cat}: {count} ({percent}%)",
     "stats_empty": "Пока нет ни одного выпадения.",
     "help": (
-        "Я выдаю каждому свой статус «какой ты сегодня кот» и держу его до полуночи.\n\n"
+        "Я выдаю каждому свой статус «какой ты сегодня кот» "
+        "и держу его до полуночи.\n\n"
         "/cat — узнать своего кота на сегодня\n"
         "/cats — кто какой кот в этом чате\n"
         "/stats — статистика выпадений\n"
@@ -90,7 +91,7 @@ class Cat:
     name: str
     description: str
     weight: int
-    image_path: Optional[str]
+    image_path: str | None
     enabled: bool
     sort_order: int
 
@@ -99,20 +100,20 @@ class Cat:
 class DailyRoll:
     id: int
     chat_id: int
-    chat_title: Optional[str]
+    chat_title: str | None
     user_id: int
-    username: Optional[str]
+    username: str | None
     display_name: str
     roll_date: str
     cat_id: int
     rolled_at: str
     cat_name: str
     cat_description: str
-    cat_image_path: Optional[str]
+    cat_image_path: str | None
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _row_to_cat(row: aiosqlite.Row) -> Cat:
@@ -238,7 +239,7 @@ class Database:
             rows = await cursor.fetchall()
             return [_row_to_cat(row) for row in rows]
 
-    async def get_cat(self, cat_id: int) -> Optional[Cat]:
+    async def get_cat(self, cat_id: int) -> Cat | None:
         async with self.connect() as conn:
             cursor = await conn.execute("SELECT * FROM cats WHERE id = ?", (cat_id,))
             row = await cursor.fetchone()
@@ -255,14 +256,17 @@ class Database:
         name: str,
         description: str,
         weight: int,
-        image_path: Optional[str],
+        image_path: str | None,
         enabled: bool = True,
         sort_order: int = 0,
     ) -> int:
         async with self.connect() as conn:
             cursor = await conn.execute(
                 """
-                INSERT INTO cats(name, description, weight, image_path, enabled, sort_order, created_at)
+                INSERT INTO cats(
+                    name, description, weight, image_path,
+                    enabled, sort_order, created_at
+                )
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
@@ -284,7 +288,7 @@ class Database:
         name: str,
         description: str,
         weight: int,
-        image_path: Optional[str],
+        image_path: str | None,
         enabled: bool,
         sort_order: int,
     ) -> None:
@@ -316,7 +320,7 @@ class Database:
 
     async def get_roll(
         self, chat_id: int, user_id: int, roll_date: str
-    ) -> Optional[DailyRoll]:
+    ) -> DailyRoll | None:
         async with self.connect() as conn:
             cursor = await conn.execute(
                 """
@@ -334,9 +338,9 @@ class Database:
     async def insert_roll(
         self,
         chat_id: int,
-        chat_title: Optional[str],
+        chat_title: str | None,
         user_id: int,
-        username: Optional[str],
+        username: str | None,
         display_name: str,
         roll_date: str,
         cat_id: int,
@@ -384,8 +388,8 @@ class Database:
 
     async def stats_by_cat(
         self,
-        chat_id: Optional[int] = None,
-        roll_date: Optional[str] = None,
+        chat_id: int | None = None,
+        roll_date: str | None = None,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -418,15 +422,23 @@ class Database:
 
     async def stats_overview(self) -> dict[str, Any]:
         async with self.connect() as conn:
-            total = await (await conn.execute("SELECT COUNT(*) AS n FROM daily_rolls")).fetchone()
+            total = await (
+                await conn.execute("SELECT COUNT(*) AS n FROM daily_rolls")
+            ).fetchone()
             users = await (
-                await conn.execute("SELECT COUNT(DISTINCT user_id) AS n FROM daily_rolls")
+                await conn.execute(
+                    "SELECT COUNT(DISTINCT user_id) AS n FROM daily_rolls"
+                )
             ).fetchone()
             chats = await (
-                await conn.execute("SELECT COUNT(DISTINCT chat_id) AS n FROM daily_rolls")
+                await conn.execute(
+                    "SELECT COUNT(DISTINCT chat_id) AS n FROM daily_rolls"
+                )
             ).fetchone()
             days = await (
-                await conn.execute("SELECT COUNT(DISTINCT roll_date) AS n FROM daily_rolls")
+                await conn.execute(
+                    "SELECT COUNT(DISTINCT roll_date) AS n FROM daily_rolls"
+                )
             ).fetchone()
             recent_cursor = await conn.execute(
                 """
@@ -466,7 +478,7 @@ class Database:
         return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-_db: Optional[Database] = None
+_db: Database | None = None
 
 
 def get_db() -> Database:

@@ -35,7 +35,7 @@ docker compose up -d --build
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -e ".[dev]"
 python scripts/make_seed_images.py
 cp .env.example .env
 python -m app.main
@@ -47,8 +47,14 @@ python -m app.main
 
 Картинки и тексты меняются в админке и применяются сразу, без перезапуска.
 
-## Тесты
+## Тесты и стиль
+
+Правила Python лежат рядом с проектом в `docs/python-best-practices/`.
+Перед изменением кода смотрите `docs/python-best-practices/FOLLOW.md`.
 
 ```bash
-pytest
+python -m pip install -e ".[dev]"
+python -m ruff format --check .
+python -m ruff check .
+python -m pytest
 ```

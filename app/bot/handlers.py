@@ -1,7 +1,8 @@
+"""Telegram command and callback handlers."""
+
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import Command, CommandStart
@@ -24,7 +25,11 @@ router = Router()
 def cat_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="Какой я сегодня кот?", callback_data="roll_cat")],
+            [
+                InlineKeyboardButton(
+                    text="Какой я сегодня кот?", callback_data="roll_cat"
+                )
+            ],
             [
                 InlineKeyboardButton(text="Коты чата", callback_data="chat_cats"),
                 InlineKeyboardButton(text="Статистика", callback_data="chat_stats"),
@@ -41,7 +46,7 @@ def display_name(user: User) -> str:
     return str(user.id)
 
 
-def chat_title(message: Message) -> Optional[str]:
+def chat_title(message: Message) -> str | None:
     chat = message.chat
     if chat.title:
         return chat.title

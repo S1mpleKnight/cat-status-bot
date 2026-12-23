@@ -1,11 +1,12 @@
+"""Tests for admin login and message editing."""
+
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app.config import get_settings
 from app.db import reset_db_for_tests
 from app.web.app import create_web_app
+from fastapi.testclient import TestClient
 
 
 @pytest.fixture
@@ -30,7 +31,9 @@ def test_login_required(client: TestClient):
 
 
 def test_admin_can_edit_cat_and_messages(client: TestClient):
-    login = client.post("/login", data={"password": "secret-pass"}, follow_redirects=False)
+    login = client.post(
+        "/login", data={"password": "secret-pass"}, follow_redirects=False
+    )
     assert login.status_code == 303
 
     cats = client.get("/cats")

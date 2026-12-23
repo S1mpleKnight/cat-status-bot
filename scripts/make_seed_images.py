@@ -21,7 +21,13 @@ CATS = [
 ]
 
 
-def draw_cat(filename: str, bg: tuple[int, int, int], fur: tuple[int, int, int], ink: tuple[int, int, int], sleepy: bool) -> None:
+def draw_cat(
+    filename: str,
+    bg: tuple[int, int, int],
+    fur: tuple[int, int, int],
+    ink: tuple[int, int, int],
+    sleepy: bool,
+) -> None:
     image = Image.new("RGB", (512, 512), bg)
     draw = ImageDraw.Draw(image)
     draw.ellipse((36, 36, 476, 476), fill=tuple(min(255, c + 18) for c in bg))

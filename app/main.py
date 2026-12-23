@@ -1,3 +1,5 @@
+"""Start the Telegram bot and the local admin UI together."""
+
 from __future__ import annotations
 
 import asyncio

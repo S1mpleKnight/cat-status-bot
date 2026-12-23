@@ -1,8 +1,10 @@
+"""Safe rendering of bot message templates."""
+
 from __future__ import annotations
 
 import html
 import re
-from typing import Mapping
+from collections.abc import Mapping
 
 PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
 ALLOWED_PLACEHOLDERS = {
@@ -20,7 +22,9 @@ def escape_html(value: str) -> str:
     return html.escape(value, quote=False)
 
 
-def render_template(template: str, values: Mapping[str, object], escape: bool = True) -> str:
+def render_template(
+    template: str, values: Mapping[str, object], escape: bool = True
+) -> str:
     def replace(match: re.Match[str]) -> str:
         key = match.group(1)
         if key not in ALLOWED_PLACEHOLDERS:
