@@ -9,6 +9,7 @@ services:
       WEB_PORT: 8741
       DATABASE_PATH: /data/catbot.db
       UPLOAD_DIR: /data/uploads
+      BACKUP_DIR: /data/backups
     ports:
       - "8741:8741"
     volumes:

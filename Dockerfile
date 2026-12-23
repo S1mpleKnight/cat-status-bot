@@ -8,6 +8,7 @@ ENV WEB_HOST=0.0.0.0
 ENV WEB_PORT=8741
 ENV DATABASE_PATH=/data/catbot.db
 ENV UPLOAD_DIR=/data/uploads
+ENV BACKUP_DIR=/data/backups
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

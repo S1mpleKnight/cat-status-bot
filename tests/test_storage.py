@@ -1,8 +1,11 @@
-"""Tests for SQLite durability settings and Telegram file_id reuse."""
+"""Tests for SQLite durability settings, file_id reuse, and backups."""
 
 from pathlib import Path
 
+import aiosqlite
 import pytest
+from app.backup import create_backup
+from app.config import get_settings
 from app.db import reset_db_for_tests
 
 
@@ -65,3 +68,41 @@ async def test_keeping_image_preserves_telegram_file_id(tmp_path: Path):
     assert updated is not None
     assert updated.name == "Новое имя"
     assert updated.telegram_file_id == "telegram-file"
+
+
+@pytest.mark.asyncio
+async def test_backup_snapshots_database_and_uploads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    get_settings.cache_clear()
+    db_path = tmp_path / "catbot.db"
+    upload_dir = tmp_path / "uploads"
+    backup_dir = tmp_path / "backups"
+    upload_dir.mkdir()
+    (upload_dir / "cat.png").write_bytes(b"png")
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    monkeypatch.setenv("UPLOAD_DIR", str(upload_dir))
+    monkeypatch.setenv("BACKUP_DIR", str(backup_dir))
+    monkeypatch.setenv("BACKUP_KEEP", "2")
+    get_settings.cache_clear()
+
+    database = reset_db_for_tests(db_path)
+    await database.init()
+    await database.create_cat("Сонный кот", "спит", 1, None, True, 1)
+
+    first = await create_backup()
+    second = await create_backup()
+    third = await create_backup()
+
+    assert (first / "catbot.db").exists() is False
+    assert (second / "catbot.db").exists()
+    assert (third / "uploads" / "cat.png").read_bytes() == b"png"
+    remaining = sorted(path.name for path in backup_dir.iterdir() if path.is_dir())
+    assert remaining == [second.name, third.name]
+
+    async with aiosqlite.connect(third / "catbot.db") as conn:
+        cursor = await conn.execute("SELECT name FROM cats")
+        row = await cursor.fetchone()
+    assert row is not None
+    assert row[0] == "Сонный кот"
+    get_settings.cache_clear()

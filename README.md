@@ -47,6 +47,28 @@ python -m app.main
 
 Картинки и тексты меняются в админке и применяются сразу, без перезапуска.
 
+## Хранение и бэкап
+
+Статусы, статистика и настройки лежат в SQLite. Картинки хранятся файлами, а после первой отправки бот запоминает Telegram `file_id` и дальше шлёт уже его.
+
+Снимок базы и загруженных картинок:
+
+```bash
+python -m app.backup
+```
+
+В Docker:
+
+```bash
+docker compose exec catbot python -m app.backup
+```
+
+Команда пишет каталог с датой в `BACKUP_DIR` и хранит последние `BACKUP_KEEP` копий. Для ежедневного бэкапа можно добавить cron:
+
+```bash
+0 3 * * * cd /path/to/cat-status-bot && .venv/bin/python -m app.backup
+```
+
 ## Тесты и стиль
 
 Правила Python лежат рядом с проектом в `docs/python-best-practices/`.

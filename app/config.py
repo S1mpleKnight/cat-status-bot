@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     web_port: int = 8741
     database_path: Path = Path("data/catbot.db")
     upload_dir: Path = Path("data/uploads")
+    backup_dir: Path = Path("data/backups")
+    backup_keep: int = 14
     seed_image_dir: Path = Path("app/seed_images")
     session_secret: str = "cat-of-the-day-local-session"
 
