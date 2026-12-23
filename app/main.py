@@ -53,7 +53,7 @@ async def async_main() -> None:
     db = get_db()
     await db.init()
     stored_timezone = await db.get_setting("timezone")
-    if stored_timezone == "Europe/Warsaw" and settings.timezone != stored_timezone:
+    if stored_timezone == "GMT" and settings.timezone != stored_timezone:
         # First boot can override the schema default from TIMEZONE.
         existing_rolls = await db.stats_overview()
         if existing_rolls["total_rolls"] == 0:

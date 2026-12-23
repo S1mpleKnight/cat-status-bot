@@ -20,7 +20,12 @@ async def db(tmp_path: Path):
 
 
 def test_today_in_timezone_uses_calendar_date():
-    assert len(today_in_timezone("Europe/Warsaw")) == 10
+    assert len(today_in_timezone("GMT")) == 10
+
+
+@pytest.mark.asyncio
+async def test_default_timezone_is_gmt(db):
+    assert await db.get_setting("timezone") == "GMT"
 
 
 def test_render_template_escapes_user_input():

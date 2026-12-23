@@ -81,7 +81,7 @@ DEFAULT_TEMPLATES = {
 }
 
 DEFAULT_SETTINGS = {
-    "timezone": "Europe/Warsaw",
+    "timezone": "GMT",
     "bot_title": "Какой ты сегодня кот",
 }
 
