@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+{% if not bot_configured %}
+  <div class="flash error">BOT_TOKEN не задан. Админка работает, а Telegram-бот запустится после того, как вы пропишете токен и перезапустите процесс.</div>
+{% endif %}
+<div class="grid">
+  <div class="card stat"><span class="muted">Выпадений</span><span class="n">{{ overview.total_rolls }}</span></div>
+  <div class="card stat"><span class="muted">Людей</span><span class="n">{{ overview.unique_users }}</span></div>
+  <div class="card stat"><span class="muted">Чатов</span><span class="n">{{ overview.unique_chats }}</span></div>
+  <div class="card stat"><span class="muted">Котов в колоде</span><span class="n">{{ cats|length }}</span></div>
+</div>
+<div class="card">
+  <h2>Как пользоваться</h2>
+  <p>В группе или личке участник пишет <code>/cat</code>. Бот один раз выбирает кота и держит его до полуночи по поясу <b>{{ timezone }}</b>.</p>
+  <p class="muted">Картинки и тексты меняются здесь и сразу действуют для следующих ответов бота.</p>
+</div>
+<div class="card" style="margin-top: 16px;">
+  <h2>Последние выпадения</h2>
+  {% if overview.recent %}
+    <table>
+      <thead><tr><th>Дата</th><th>Кто</th><th>Чат</th><th>Кот</th></tr></thead>
+      <tbody>
+      {% for row in overview.recent %}
+        <tr>
+          <td>{{ row.roll_date }}</td>
+          <td>{{ row.display_name }}</td>
+          <td>{{ row.chat_title or "личный чат" }}</td>
+          <td>{{ row.cat_name }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="muted">Пока никто не вытянул кота. После первых <code>/cat</code> здесь появится лента.</p>
+  {% endif %}
+</div>
+{% endblock %}

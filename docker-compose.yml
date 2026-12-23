@@ -1,0 +1,18 @@
+services:
+  catbot:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: 8741
+      DATABASE_PATH: /data/catbot.db
+      UPLOAD_DIR: /data/uploads
+    ports:
+      - "8741:8741"
+    volumes:
+      - catbot-data:/data
+
+volumes:
+  catbot-data:

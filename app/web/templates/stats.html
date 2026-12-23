@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Статистика{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>Выпадения по котам</h2>
+  <form method="get" action="/stats" class="row" style="margin-bottom: 12px;">
+    <label>
+      Чат
+      <select name="chat_id" onchange="this.form.submit()">
+        <option value="">Все чаты</option>
+        {% for chat in overview.chats %}
+          <option value="{{ chat.chat_id }}" {{ 'selected' if chat_id == chat.chat_id else '' }}>{{ chat.title }} ({{ chat.rolls }})</option>
+        {% endfor %}
+      </select>
+    </label>
+  </form>
+  {% if rows %}
+    <table>
+      <thead><tr><th>Кот</th><th>Раз</th><th>Доля</th></tr></thead>
+      <tbody>
+      {% for row in rows %}
+        <tr>
+          <td>{{ row.cat_name }}</td>
+          <td>{{ row.count }}</td>
+          <td>{{ ((row.count / total) * 100) | round | int }}%</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted">Всего выпадений: {{ total }}</p>
+  {% else %}
+    <p class="muted">Статистика появится после первых выпадений.</p>
+  {% endif %}
+</div>
+{% endblock %}

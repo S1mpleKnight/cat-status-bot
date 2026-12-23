@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Настройки{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>Настройки бота</h2>
+  <form class="stack" method="post" action="/settings">
+    <label>
+      Название
+      <input type="text" name="bot_title" value="{{ bot_title }}">
+    </label>
+    <label>
+      Часовой пояс
+      <select name="timezone">
+        {% for zone in zones %}
+          <option value="{{ zone }}" {{ 'selected' if zone == timezone else '' }}>{{ zone }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <p class="muted">Полночь в этом поясе сбрасывает статусы. Уже выпавшие сегодня коты не перевыбираются.</p>
+    <button class="primary" type="submit">Сохранить настройки</button>
+  </form>
+</div>
+{% endblock %}

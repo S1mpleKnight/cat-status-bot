@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Админка котов{% endblock %}</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/admin.css">
+</head>
+<body>
+  <div class="wrap">
+    {% if logged_in %}
+    <header class="app">
+      <div>
+        <h1>Какой ты сегодня кот</h1>
+        <p>Статусы, картинки, тексты и статистика без перезапуска бота.</p>
+      </div>
+      <nav>
+        <a href="/" class="{{ 'active' if request.url.path == '/' else '' }}">Обзор</a>
+        <a href="/cats" class="{{ 'active' if request.url.path.startswith('/cats') else '' }}">Коты</a>
+        <a href="/messages" class="{{ 'active' if request.url.path == '/messages' else '' }}">Сообщения</a>
+        <a href="/stats" class="{{ 'active' if request.url.path == '/stats' else '' }}">Статистика</a>
+        <a href="/settings" class="{{ 'active' if request.url.path == '/settings' else '' }}">Настройки</a>
+        <form method="post" action="/logout">
+          <button type="submit">Выйти</button>
+        </form>
+      </nav>
+    </header>
+    {% endif %}
+    {% if flash %}
+      <div class="flash {{ 'error' if flash.error else '' }}">{{ flash.message }}</div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </div>
+</body>
+</html>
