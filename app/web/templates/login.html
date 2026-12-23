@@ -2,8 +2,13 @@
 {% block title %}Вход в админку{% endblock %}
 {% block content %}
 <div class="card login">
-  <h1>Админка котов</h1>
-  <p class="muted">Введите пароль из ADMIN_PASSWORD.</p>
+  <div class="brand" style="margin-bottom: 16px;">
+    <img src="/static/favicon.svg" alt="">
+    <div>
+      <h1>Админка котов</h1>
+      <p class="muted">Вход только для владельца бота.</p>
+    </div>
+  </div>
   <form class="stack" method="post" action="/login">
     <label>
       Пароль

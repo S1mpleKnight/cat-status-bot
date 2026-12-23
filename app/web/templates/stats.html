@@ -15,18 +15,18 @@
     </label>
   </form>
   {% if rows %}
-    <table>
-      <thead><tr><th>Кот</th><th>Раз</th><th>Доля</th></tr></thead>
-      <tbody>
+    <div class="stack">
       {% for row in rows %}
-        <tr>
-          <td>{{ row.cat_name }}</td>
-          <td>{{ row.count }}</td>
-          <td>{{ ((row.count / total) * 100) | round | int }}%</td>
-        </tr>
+        {% set percent = ((row.count / total) * 100) | round | int %}
+        <div>
+          <div class="cat-meta">
+            <b>{{ row.cat_name }}</b>
+            <span class="muted">{{ row.count }} · {{ percent }}%</span>
+          </div>
+          <div class="bar"><span style="width: {{ percent }}%"></span></div>
+        </div>
       {% endfor %}
-      </tbody>
-    </table>
+    </div>
     <p class="muted">Всего выпадений: {{ total }}</p>
   {% else %}
     <p class="muted">Статистика появится после первых выпадений.</p>

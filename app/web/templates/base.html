@@ -11,9 +11,12 @@
   <div class="wrap">
     {% if logged_in %}
     <header class="app">
-      <div>
-        <h1>Какой ты сегодня кот</h1>
-        <p>Статусы, картинки, тексты и статистика без перезапуска бота.</p>
+      <div class="brand">
+        <img src="/static/favicon.svg" alt="">
+        <div>
+          <h1>Какой ты сегодня кот</h1>
+          <p>Колода, стикеры, тексты и статистика.</p>
+        </div>
       </div>
       <nav>
         <a href="/" class="{{ 'active' if request.url.path == '/' else '' }}">Обзор</a>
@@ -32,5 +35,6 @@
     {% endif %}
     {% block content %}{% endblock %}
   </div>
+  {% block scripts %}{% endblock %}
 </body>
 </html>
