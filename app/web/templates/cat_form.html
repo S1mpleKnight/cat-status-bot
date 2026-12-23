@@ -1,28 +1,49 @@
 {% extends "base.html" %}
 {% block title %}{{ "Изменить кота" if cat else "Новый кот" }}{% endblock %}
 {% block content %}
-<div class="card">
+<div class="page-head">
   <h2>{{ "Изменить кота" if cat else "Новый кот" }}</h2>
-  <form class="stack" method="post" enctype="multipart/form-data" action="{{ '/cats/' ~ cat.id if cat else '/cats/new' }}">
+  <a class="btn" href="/cats">Назад</a>
+</div>
+<form id="cat-form" class="form-layout" method="post" enctype="multipart/form-data" action="{{ '/cats/' ~ cat.id if cat else '/cats/new' }}">
+  <div class="card stack">
     <label>Имя <input type="text" name="name" required value="{{ cat.name if cat else '' }}"></label>
     <label>Описание <textarea name="description">{{ cat.description if cat else '' }}</textarea></label>
     <label>Вес выпадения <input type="number" name="weight" min="1" value="{{ cat.weight if cat else 1 }}"></label>
     <label>Порядок в списке <input type="number" name="sort_order" value="{{ cat.sort_order if cat else 0 }}"></label>
     <label class="row"><input type="checkbox" name="enabled" {{ 'checked' if (cat.enabled if cat else true) else '' }}> Включён в колоду</label>
-    {% if cat and cat.image_path %}
-      <img class="thumb" src="/media?path={{ cat.image_path | urlencode }}" alt="">
-      <label class="row"><input type="checkbox" name="remove_image"> Убрать текущую картинку</label>
-    {% endif %}
-    <label>Картинка JPG, PNG или WEBP <input type="file" name="image" accept="image/jpeg,image/png,image/webp"></label>
     <div class="row">
       <button class="primary" type="submit">Сохранить</button>
-      <a class="btn" href="/cats">Назад</a>
     </div>
-  </form>
-  {% if cat %}
-  <form method="post" action="/cats/{{ cat.id }}/delete" style="margin-top: 16px;" onsubmit="return confirm('Удалить этого кота?');">
-    <button type="submit">Удалить кота</button>
-  </form>
-  {% endif %}
-</div>
+  </div>
+  <div class="card stack">
+    <h3>Картинка-стикер</h3>
+    <p class="muted">Обрежьте фото в квадрат. После сохранения оно станет 512×512 и уменьшится по весу.</p>
+    {% if cat and cat.image_path %}
+      <div class="preview-frame">
+        <img src="/media?path={{ cat.image_path | urlencode }}" alt="">
+      </div>
+      <label class="row"><input type="checkbox" name="remove_image"> Убрать текущую картинку</label>
+    {% endif %}
+    <label>JPG, PNG или WEBP <input id="image-input" type="file" name="image" accept="image/jpeg,image/png,image/webp"></label>
+    <div id="crop-panel" class="crop-panel" hidden>
+      <div id="crop-stage" class="crop-stage">
+        <img id="crop-image" alt="Обрезка картинки">
+      </div>
+      <label>Приближение <input id="crop-zoom" type="range"></label>
+      <div class="preview-frame">
+        <canvas id="crop-preview" width="512" height="512"></canvas>
+      </div>
+      <p id="crop-status" class="muted"></p>
+    </div>
+  </div>
+</form>
+{% if cat %}
+<form method="post" action="/cats/{{ cat.id }}/delete" style="margin-top: 16px;" onsubmit="return confirm('Удалить этого кота?');">
+  <button type="submit">Удалить кота</button>
+</form>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="/static/crop.js"></script>
 {% endblock %}
