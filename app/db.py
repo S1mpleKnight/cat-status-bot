@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS message_templates (
 CREATE INDEX IF NOT EXISTS idx_rolls_date ON daily_rolls(roll_date);
 CREATE INDEX IF NOT EXISTS idx_rolls_chat ON daily_rolls(chat_id, roll_date);
 CREATE INDEX IF NOT EXISTS idx_rolls_cat ON daily_rolls(cat_id);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+    client_ip TEXT PRIMARY KEY,
+    failure_count INTEGER NOT NULL DEFAULT 0,
+    locked_until TEXT
+);
 """
 
 DEFAULT_TEMPLATES = {
@@ -468,6 +474,48 @@ class Database:
                 "recent": recent,
                 "chats": chat_rows,
             }
+
+    async def get_login_attempt(self, client_ip: str) -> tuple[int, str | None]:
+        async with self.connect() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT failure_count, locked_until
+                FROM login_attempts WHERE client_ip = ?
+                """,
+                (client_ip,),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                return 0, None
+            locked = row["locked_until"]
+            return int(row["failure_count"]), locked if locked else None
+
+    async def upsert_login_attempt(
+        self,
+        client_ip: str,
+        failure_count: int,
+        locked_until: str | None,
+    ) -> None:
+        async with self.connect() as conn:
+            await conn.execute(
+                """
+                INSERT INTO login_attempts(client_ip, failure_count, locked_until)
+                VALUES (?, ?, ?)
+                ON CONFLICT(client_ip) DO UPDATE SET
+                    failure_count = excluded.failure_count,
+                    locked_until = excluded.locked_until
+                """,
+                (client_ip, failure_count, locked_until),
+            )
+            await conn.commit()
+
+    async def clear_login_attempt(self, client_ip: str) -> None:
+        async with self.connect() as conn:
+            await conn.execute(
+                "DELETE FROM login_attempts WHERE client_ip = ?",
+                (client_ip,),
+            )
+            await conn.commit()
 
     async def export_snapshot(self) -> str:
         payload = {

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
-import uuid
 from pathlib import Path
 from typing import Annotated
 from zoneinfo import available_timezones
@@ -17,15 +15,23 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.config import get_settings
 from app.db import get_db
 from app.messages import validate_template
+from app.security import (
+    client_ip,
+    csrf_valid,
+    ensure_csrf_token,
+    is_loopback_client,
+    passwords_match,
+)
+from app.web.login_limit import (
+    check_login_allowed,
+    record_failed_login,
+    reset_login_attempts,
+)
+from app.web.secure_session import SecureSessionCookieMiddleware
+from app.web.uploads import save_validated_image
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
-ALLOWED_IMAGE_TYPES = {
-    "image/jpeg": ".jpg",
-    "image/png": ".png",
-    "image/webp": ".webp",
-}
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 TEMPLATE_LABELS = {
     "first_roll": "Первое выпадение за день",
@@ -43,13 +49,19 @@ TEMPLATE_LABELS = {
 
 def create_web_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title="Cat of the day admin")
+    app = FastAPI(
+        title="Cat of the day admin",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.add_middleware(
         SessionMiddleware,
-        secret_key=settings.session_secret + settings.admin_password,
+        secret_key=settings.session_secret,
         same_site="lax",
         https_only=False,
     )
+    app.add_middleware(SecureSessionCookieMiddleware)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
@@ -67,6 +79,13 @@ def create_web_app() -> FastAPI:
             return HTMLResponse("Forbidden", status_code=403)
         return None
 
+    def reject_bad_csrf(
+        request: Request, form_token: str | None
+    ) -> HTMLResponse | None:
+        if not csrf_valid(request, form_token):
+            return HTMLResponse("Forbidden", status_code=403)
+        return None
+
     def flash(request: Request, message: str, error: bool = False) -> None:
         request.session["flash"] = {"message": message, "error": error}
 
@@ -76,25 +95,16 @@ def create_web_app() -> FastAPI:
     def render(request: Request, name: str, **context) -> HTMLResponse:
         context.setdefault("flash", pop_flash(request))
         context.setdefault("logged_in", is_logged_in(request))
+        context.setdefault("csrf_token", ensure_csrf_token(request.session))
         return templates.TemplateResponse(request, name, context)
 
     async def save_upload(upload: UploadFile | None) -> str | None:
         if upload is None or not upload.filename:
             return None
-        content_type = upload.content_type or ""
-        suffix = ALLOWED_IMAGE_TYPES.get(content_type)
-        if suffix is None:
-            raise ValueError("Можно загрузить только JPG, PNG или WEBP.")
         data = await upload.read()
-        if len(data) > MAX_IMAGE_BYTES:
-            raise ValueError("Картинка больше 5 МБ.")
         if not data:
             return None
-        upload_dir = settings.upload_dir
-        upload_dir.mkdir(parents=True, exist_ok=True)
-        path = upload_dir / f"{uuid.uuid4().hex}{suffix}"
-        path.write_bytes(data)
-        return str(path)
+        return save_validated_image(data, settings.upload_dir)
 
     @app.get("/login", response_class=HTMLResponse)
     async def login_form(request: Request) -> HTMLResponse:
@@ -103,21 +113,43 @@ def create_web_app() -> FastAPI:
         return render(request, "login.html")
 
     @app.post("/login")
-    async def login(request: Request, password: str = Form(...)):
+    async def login(
+        request: Request,
+        password: str = Form(...),
+        csrf_token: str = Form(""),
+    ):
         blocked = reject_cross_site(request)
         if blocked:
             return blocked
-        if secrets.compare_digest(password, settings.admin_password):
+        csrf_block = reject_bad_csrf(request, csrf_token)
+        if csrf_block:
+            return csrf_block
+        db = get_db()
+        ip = client_ip(request)
+        limit = await check_login_allowed(db, ip)
+        if not limit.allowed:
+            flash(
+                request,
+                "Слишком много попыток входа. Подождите и попробуйте снова.",
+                error=True,
+            )
+            return RedirectResponse("/login", status_code=303)
+        if passwords_match(password, settings.admin_password):
+            await reset_login_attempts(db, ip)
             request.session["admin"] = True
             return RedirectResponse("/", status_code=303)
+        await record_failed_login(db, ip)
         flash(request, "Неверный пароль.", error=True)
         return RedirectResponse("/login", status_code=303)
 
     @app.post("/logout")
-    async def logout(request: Request):
+    async def logout(request: Request, csrf_token: str = Form("")):
         blocked = reject_cross_site(request)
         if blocked:
             return blocked
+        csrf_block = reject_bad_csrf(request, csrf_token)
+        if csrf_block:
+            return csrf_block
         request.session.clear()
         return RedirectResponse("/login", status_code=303)
 
@@ -163,10 +195,14 @@ def create_web_app() -> FastAPI:
         sort_order: int = Form(0),
         enabled: str | None = Form(None),
         image: Annotated[UploadFile | None, File()] = None,
+        csrf_token: str = Form(""),
     ):
         blocked = reject_cross_site(request)
         if blocked:
             return blocked
+        csrf_block = reject_bad_csrf(request, csrf_token)
+        if csrf_block:
+            return csrf_block
         redirect = require_login(request)
         if redirect:
             return redirect
@@ -208,10 +244,14 @@ def create_web_app() -> FastAPI:
         enabled: str | None = Form(None),
         image: Annotated[UploadFile | None, File()] = None,
         remove_image: str | None = Form(None),
+        csrf_token: str = Form(""),
     ):
         blocked = reject_cross_site(request)
         if blocked:
             return blocked
+        csrf_block = reject_bad_csrf(request, csrf_token)
+        if csrf_block:
+            return csrf_block
         redirect = require_login(request)
         if redirect:
             return redirect
@@ -243,10 +283,17 @@ def create_web_app() -> FastAPI:
         return RedirectResponse("/cats", status_code=303)
 
     @app.post("/cats/{cat_id}/delete")
-    async def cat_delete(request: Request, cat_id: int):
+    async def cat_delete(
+        request: Request,
+        cat_id: int,
+        csrf_token: str = Form(""),
+    ):
         blocked = reject_cross_site(request)
         if blocked:
             return blocked
+        csrf_block = reject_bad_csrf(request, csrf_token)
+        if csrf_block:
+            return csrf_block
         redirect = require_login(request)
         if redirect:
             return redirect
@@ -272,10 +319,14 @@ def create_web_app() -> FastAPI:
         blocked = reject_cross_site(request)
         if blocked:
             return blocked
+        form = await request.form()
+        token = form.get("csrf_token")
+        csrf_block = reject_bad_csrf(request, str(token) if token is not None else None)
+        if csrf_block:
+            return csrf_block
         redirect = require_login(request)
         if redirect:
             return redirect
-        form = await request.form()
         db = get_db()
         for key in TEMPLATE_LABELS:
             body = str(form.get(key, "")).strip()
@@ -314,10 +365,14 @@ def create_web_app() -> FastAPI:
         request: Request,
         timezone: str = Form(...),
         bot_title: str = Form(...),
+        csrf_token: str = Form(""),
     ):
         blocked = reject_cross_site(request)
         if blocked:
             return blocked
+        csrf_block = reject_bad_csrf(request, csrf_token)
+        if csrf_block:
+            return csrf_block
         redirect = require_login(request)
         if redirect:
             return redirect
@@ -365,7 +420,9 @@ def create_web_app() -> FastAPI:
         return FileResponse(resolved)
 
     @app.get("/health")
-    async def health() -> dict[str, str]:
+    async def health(request: Request):
+        if not is_loopback_client(request):
+            return HTMLResponse("Not found", status_code=404)
         return {"status": "ok"}
 
     return app

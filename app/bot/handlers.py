@@ -16,7 +16,7 @@ from aiogram.types import (
 )
 
 from app.db import Database, get_db
-from app.messages import render_template
+from app.messages import escape_html, render_template
 from app.rolls import get_or_create_roll, today_in_timezone
 
 router = Router()
@@ -153,7 +153,7 @@ async def cmd_start(message: Message) -> None:
     title = await db.get_setting("bot_title", "Какой ты сегодня кот")
     help_text = await db.get_template("help")
     await message.answer(
-        f"<b>{title}</b>\n\n{help_text}",
+        f"<b>{escape_html(title)}</b>\n\n{help_text}",
         parse_mode="HTML",
         reply_markup=cat_keyboard(),
     )

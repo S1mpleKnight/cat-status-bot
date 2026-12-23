@@ -11,6 +11,7 @@ from aiogram import Bot
 from app.bot.handlers import create_dispatcher, setup_bot_commands
 from app.config import get_settings
 from app.db import get_db
+from app.security import validate_security_config
 from app.seed import seed_defaults
 from app.web.app import create_web_app
 
@@ -47,6 +48,10 @@ async def run_bot() -> None:
 
 async def async_main() -> None:
     settings = get_settings()
+    validate_security_config(
+        admin_password=settings.admin_password,
+        session_secret=settings.session_secret,
+    )
     settings.database_path.parent.mkdir(parents=True, exist_ok=True)
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
 

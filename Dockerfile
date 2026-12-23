@@ -9,13 +9,18 @@ ENV WEB_PORT=8741
 ENV DATABASE_PATH=/data/catbot.db
 ENV UPLOAD_DIR=/data/uploads
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin appuser \
+    && mkdir -p /data && chown -R appuser:appuser /data /app
+
+COPY requirements-prod.txt .
+RUN pip install --no-cache-dir -r requirements-prod.txt
 
 COPY app ./app
 COPY scripts ./scripts
 
-RUN python scripts/make_seed_images.py
+RUN python scripts/make_seed_images.py && chown -R appuser:appuser /app
+
+USER appuser
 
 EXPOSE 8741
 
