@@ -152,9 +152,12 @@ class Database:
     @asynccontextmanager
     async def connect(self) -> AsyncIterator[aiosqlite.Connection]:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = await aiosqlite.connect(self.path)
+        conn = await aiosqlite.connect(self.path, timeout=5)
         conn.row_factory = aiosqlite.Row
         await conn.execute("PRAGMA foreign_keys = ON")
+        await conn.execute("PRAGMA journal_mode = WAL")
+        await conn.execute("PRAGMA busy_timeout = 5000")
+        await conn.execute("PRAGMA synchronous = NORMAL")
         try:
             yield conn
         finally:
