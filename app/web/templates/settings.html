@@ -4,6 +4,7 @@
 <div class="card">
   <h2>Настройки бота</h2>
   <form class="stack" method="post" action="/settings">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>
       Название
       <input type="text" name="bot_title" value="{{ bot_title }}">

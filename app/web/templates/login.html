@@ -10,6 +10,7 @@
     </div>
   </div>
   <form class="stack" method="post" action="/login">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>
       Пароль
       <input type="password" name="password" autofocus required>
