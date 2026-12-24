@@ -20,7 +20,7 @@ RUN python -c 'import pathlib, tomllib; deps = tomllib.loads(pathlib.Path("pypro
 COPY app ./app
 COPY scripts ./scripts
 
-RUN python scripts/make_seed_images.py \
+RUN PYTHONPATH=/app python scripts/make_seed_images.py \
     && useradd --create-home --uid 10001 catbot \
     && mkdir -p /data/uploads /data/backups \
     && chown -R catbot:catbot /app /data

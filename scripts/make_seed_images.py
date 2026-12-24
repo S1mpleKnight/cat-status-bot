@@ -4,11 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
-from app.images import prepare_card_image
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-OUT = Path(__file__).resolve().parents[1] / "app" / "seed_images"
+from app.images import prepare_card_image  # noqa: E402
+
+OUT = ROOT / "app" / "seed_images"
 EXPECTED = [f"{index:02d}.webp" for index in range(1, 33)]
 
 

@@ -136,9 +136,17 @@ git pull --ff-only "$REMOTE" "$BRANCH"
 
 backup_before_update
 
+restart_previous() {
+    echo "Сборка не удалась, поднимаю предыдущий контейнер."
+    compose start catbot || docker start cat-status-bot-catbot-1 || true
+}
+
 echo "Собираю и запускаю новую версию."
 echo "При первом запуске этой версии старые коты и их выпадения заменяются колодой из 32 карточек."
-compose up -d --build
+if ! compose up -d --build; then
+    restart_previous
+    die "не удалось собрать или запустить новую версию"
+fi
 wait_healthy
 compose ps
 echo "Готово. Админка: http://<адрес-сервера>:8741"
