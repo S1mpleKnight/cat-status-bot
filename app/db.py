@@ -24,12 +24,42 @@ CREATE TABLE IF NOT EXISTS cats (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
+    character TEXT NOT NULL DEFAULT '',
     weight INTEGER NOT NULL DEFAULT 1,
     image_path TEXT,
     telegram_file_id TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cat_phrases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cat_id INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('main', 'extra')),
+    body TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (cat_id) REFERENCES cats(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS cat_forecasts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cat_id INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (cat_id) REFERENCES cats(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS cat_stats (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cat_id INTEGER NOT NULL,
+    stat_key TEXT NOT NULL,
+    label TEXT NOT NULL,
+    emoji TEXT NOT NULL DEFAULT '',
+    min_percent INTEGER NOT NULL,
+    max_percent INTEGER NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (cat_id) REFERENCES cats(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS daily_rolls (
@@ -54,6 +84,9 @@ CREATE TABLE IF NOT EXISTS message_templates (
 CREATE INDEX IF NOT EXISTS idx_rolls_date ON daily_rolls(roll_date);
 CREATE INDEX IF NOT EXISTS idx_rolls_chat ON daily_rolls(chat_id, roll_date);
 CREATE INDEX IF NOT EXISTS idx_rolls_cat ON daily_rolls(cat_id);
+CREATE INDEX IF NOT EXISTS idx_phrases_cat ON cat_phrases(cat_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_forecasts_cat ON cat_forecasts(cat_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_stats_cat ON cat_stats(cat_id, sort_order);
 """
 
 DEFAULT_TEMPLATES = {
@@ -86,16 +119,49 @@ DEFAULT_SETTINGS = {
 }
 
 
+# Built-in card stats use the same keys and labels as the catalog deck.
+STAT_MOOD = "mood"
+STAT_LUCK = "luck"
+STAT_SANITY = "sanity"
+STAT_CUSTOM_1 = "custom_1"
+STAT_CUSTOM_2 = "custom_2"
+BUILTIN_STATS = (
+    (STAT_MOOD, "😊", "Настроение", 10),
+    (STAT_LUCK, "🍀", "Удача", 20),
+    (STAT_SANITY, "🧠", "Адекватность", 30),
+)
+
+
 @dataclass(frozen=True)
 class Cat:
     id: int
     name: str
     description: str
+    character: str
     weight: int
     image_path: str | None
     telegram_file_id: str | None
     enabled: bool
     sort_order: int
+
+
+@dataclass(frozen=True)
+class CatStat:
+    stat_key: str
+    label: str
+    emoji: str
+    min_percent: int
+    max_percent: int
+    sort_order: int
+
+
+@dataclass(frozen=True)
+class CatCard:
+    cat: Cat
+    main_phrase: str
+    extra_phrases: tuple[str, ...]
+    forecast: str
+    stats: tuple[CatStat, ...]
 
 
 @dataclass(frozen=True)
@@ -120,15 +186,31 @@ def _now_iso() -> str:
 
 
 def _row_to_cat(row: aiosqlite.Row) -> Cat:
+    keys = set(row.keys())
+    character = row["character"] if "character" in keys else ""
     return Cat(
         id=row["id"],
         name=row["name"],
         description=row["description"],
+        character=character,
         weight=row["weight"],
         image_path=row["image_path"],
         telegram_file_id=row["telegram_file_id"],
         enabled=bool(row["enabled"]),
         sort_order=row["sort_order"],
+    )
+
+
+def _row_to_stat(row: aiosqlite.Row) -> CatStat:
+    keys = set(row.keys())
+    stat_key = row["stat_key"] if "stat_key" in keys else ""
+    return CatStat(
+        stat_key=stat_key,
+        label=row["label"],
+        emoji=row["emoji"],
+        min_percent=int(row["min_percent"]),
+        max_percent=int(row["max_percent"]),
+        sort_order=int(row["sort_order"]),
     )
 
 
@@ -189,6 +271,10 @@ class Database:
         columns = {row["name"] for row in await cursor.fetchall()}
         if "telegram_file_id" not in columns:
             await conn.execute("ALTER TABLE cats ADD COLUMN telegram_file_id TEXT")
+        if "character" not in columns:
+            await conn.execute(
+                "ALTER TABLE cats ADD COLUMN character TEXT NOT NULL DEFAULT ''"
+            )
 
     async def get_setting(self, key: str, default: str = "") -> str:
         async with self.connect() as conn:
@@ -259,6 +345,57 @@ class Database:
             cursor = await conn.execute("SELECT * FROM cats WHERE id = ?", (cat_id,))
             row = await cursor.fetchone()
             return _row_to_cat(row) if row else None
+
+    async def get_cat_card(self, cat_id: int) -> CatCard | None:
+        """Load a cat together with phrases, forecast, and percent ranges."""
+        cat = await self.get_cat(cat_id)
+        if cat is None:
+            return None
+        async with self.connect() as conn:
+            phrase_cursor = await conn.execute(
+                """
+                SELECT kind, body, sort_order
+                FROM cat_phrases
+                WHERE cat_id = ?
+                ORDER BY sort_order, id
+                """,
+                (cat_id,),
+            )
+            phrases = await phrase_cursor.fetchall()
+            forecast_cursor = await conn.execute(
+                """
+                SELECT body FROM cat_forecasts
+                WHERE cat_id = ?
+                ORDER BY sort_order, id
+                """,
+                (cat_id,),
+            )
+            forecast_row = await forecast_cursor.fetchone()
+            stats_cursor = await conn.execute(
+                """
+                SELECT stat_key, label, emoji, min_percent, max_percent, sort_order
+                FROM cat_stats
+                WHERE cat_id = ?
+                ORDER BY sort_order, id
+                """,
+                (cat_id,),
+            )
+            stats = await stats_cursor.fetchall()
+        main_phrase = ""
+        extra_phrases: list[str] = []
+        for phrase in phrases:
+            if phrase["kind"] == "main" and not main_phrase:
+                main_phrase = phrase["body"]
+            elif phrase["kind"] == "extra":
+                extra_phrases.append(phrase["body"])
+        forecast = forecast_row["body"] if forecast_row else ""
+        return CatCard(
+            cat=cat,
+            main_phrase=main_phrase,
+            extra_phrases=tuple(extra_phrases),
+            forecast=forecast,
+            stats=tuple(_row_to_stat(row) for row in stats),
+        )
 
     async def count_cats(self) -> int:
         async with self.connect() as conn:
@@ -332,6 +469,97 @@ class Database:
             )
             await conn.commit()
 
+    async def save_cat_card(
+        self,
+        *,
+        cat_id: int | None,
+        name: str,
+        character: str,
+        main_phrase: str,
+        extra_phrases: list[str],
+        forecast: str,
+        stats: list[CatStat],
+        weight: int,
+        image_path: str | None,
+        enabled: bool,
+        sort_order: int,
+    ) -> int:
+        """Create or replace a cat card, including phrases, forecast, and stats."""
+        description = character
+        if cat_id is None:
+            cat_id = await self.create_cat(
+                name=name,
+                description=description,
+                weight=weight,
+                image_path=image_path,
+                enabled=enabled,
+                sort_order=sort_order,
+            )
+        else:
+            await self.update_cat(
+                cat_id=cat_id,
+                name=name,
+                description=description,
+                weight=weight,
+                image_path=image_path,
+                enabled=enabled,
+                sort_order=sort_order,
+            )
+        async with self.connect() as conn:
+            await conn.execute(
+                "UPDATE cats SET character = ? WHERE id = ?",
+                (character, cat_id),
+            )
+            await conn.execute("DELETE FROM cat_phrases WHERE cat_id = ?", (cat_id,))
+            await conn.execute(
+                """
+                INSERT INTO cat_phrases(cat_id, kind, body, sort_order)
+                VALUES (?, 'main', ?, 10)
+                """,
+                (cat_id, main_phrase),
+            )
+            for index, phrase in enumerate(extra_phrases):
+                await conn.execute(
+                    """
+                    INSERT INTO cat_phrases(cat_id, kind, body, sort_order)
+                    VALUES (?, 'extra', ?, ?)
+                    """,
+                    (cat_id, phrase, (index + 2) * 10),
+                )
+            await conn.execute(
+                "DELETE FROM cat_forecasts WHERE cat_id = ?",
+                (cat_id,),
+            )
+            await conn.execute(
+                """
+                INSERT INTO cat_forecasts(cat_id, body, sort_order)
+                VALUES (?, ?, 10)
+                """,
+                (cat_id, forecast),
+            )
+            await conn.execute("DELETE FROM cat_stats WHERE cat_id = ?", (cat_id,))
+            for stat in stats:
+                await conn.execute(
+                    """
+                    INSERT INTO cat_stats(
+                        cat_id, stat_key, label, emoji, min_percent, max_percent,
+                        sort_order
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        cat_id,
+                        stat.stat_key,
+                        stat.label,
+                        stat.emoji,
+                        stat.min_percent,
+                        stat.max_percent,
+                        stat.sort_order,
+                    ),
+                )
+            await conn.commit()
+        return cat_id
+
     async def set_cat_telegram_file_id(
         self, cat_id: int, telegram_file_id: str | None
     ) -> None:
@@ -346,6 +574,9 @@ class Database:
     async def delete_cat(self, cat_id: int) -> None:
         async with self.connect() as conn:
             await conn.execute("DELETE FROM daily_rolls WHERE cat_id = ?", (cat_id,))
+            await conn.execute("DELETE FROM cat_phrases WHERE cat_id = ?", (cat_id,))
+            await conn.execute("DELETE FROM cat_forecasts WHERE cat_id = ?", (cat_id,))
+            await conn.execute("DELETE FROM cat_stats WHERE cat_id = ?", (cat_id,))
             await conn.execute("DELETE FROM cats WHERE id = ?", (cat_id,))
             await conn.commit()
 

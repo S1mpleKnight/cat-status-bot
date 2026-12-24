@@ -1,4 +1,4 @@
-"""Prepare uploaded pictures as small square Telegram sticker images."""
+"""Prepare uploaded cat pictures as WEBP files that keep the original shape."""
 
 from __future__ import annotations
 
@@ -6,20 +6,15 @@ from io import BytesIO
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-STICKER_SIZE = 512
-STICKER_MAX_BYTES = 512 * 1024
-TARGET_BYTES = 120 * 1024
+MAX_LONG_SIDE = 1280
+WEBP_QUALITY = 85
 
 
-def prepare_sticker_image(data: bytes) -> bytes:
-    """Crop to a square and encode a 512px WEBP under the sticker size limit."""
+def prepare_card_image(data: bytes) -> bytes:
+    """Convert an upload to WEBP, shrinking only when the long side exceeds 1280."""
     image = _open_image(data)
-    square = _crop_square(image)
-    sticker = square.resize(
-        (STICKER_SIZE, STICKER_SIZE),
-        Image.Resampling.LANCZOS,
-    )
-    return _encode_small_webp(sticker)
+    fitted = _shrink_to_max_long_side(image)
+    return _encode_webp(fitted)
 
 
 def _open_image(data: bytes) -> Image.Image:
@@ -31,25 +26,27 @@ def _open_image(data: bytes) -> Image.Image:
     except OSError as exc:
         raise ValueError("Не удалось прочитать картинку.") from exc
     transposed = ImageOps.exif_transpose(image)
-    return transposed.convert("RGBA")
+    if transposed.mode in {"RGB", "RGBA"}:
+        return transposed
+    if "A" in transposed.getbands():
+        return transposed.convert("RGBA")
+    return transposed.convert("RGB")
 
 
-def _crop_square(image: Image.Image) -> Image.Image:
+def _shrink_to_max_long_side(image: Image.Image) -> Image.Image:
     width, height = image.size
-    side = min(width, height)
-    left = (width - side) // 2
-    top = (height - side) // 2
-    return image.crop((left, top, left + side, top + side))
+    long_side = max(width, height)
+    if long_side <= MAX_LONG_SIDE:
+        return image
+    scale = MAX_LONG_SIDE / long_side
+    new_size = (
+        max(1, round(width * scale)),
+        max(1, round(height * scale)),
+    )
+    return image.resize(new_size, Image.Resampling.LANCZOS)
 
 
-def _encode_small_webp(image: Image.Image) -> bytes:
-    encoded = b""
-    for quality in (82, 74, 66, 58, 50, 42):
-        buffer = BytesIO()
-        image.save(buffer, format="WEBP", quality=quality, method=6)
-        encoded = buffer.getvalue()
-        if len(encoded) <= TARGET_BYTES:
-            return encoded
-    if len(encoded) > STICKER_MAX_BYTES:
-        raise ValueError("Не получилось сжать картинку до размера стикера.")
-    return encoded
+def _encode_webp(image: Image.Image) -> bytes:
+    buffer = BytesIO()
+    image.save(buffer, format="WEBP", quality=WEBP_QUALITY, method=6)
+    return buffer.getvalue()
