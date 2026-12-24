@@ -17,7 +17,7 @@
 
 ## Запуск на домашнем сервере
 
-Нужны Docker и Docker Compose.
+Нужны Docker и Docker Compose. Сборка и выкладка идут только с ветки `main`.
 
 1. Создайте бота у [@BotFather](https://t.me/BotFather) и скопируйте токен.
 2. Скопируйте настройки:
@@ -50,10 +50,16 @@ docker compose ps
 docker compose down
 ```
 
-Обновить после изменений в проекте:
+Обновить после изменений в проекте с ветки `main`:
 
 ```bash
-docker compose up -d --build
+bash scripts/deploy.sh
+```
+
+С другой машины:
+
+```bash
+scripts/deploy-remote.sh user@server /path/to/cat-status-bot
 ```
 
 Без Docker:
