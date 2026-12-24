@@ -50,17 +50,17 @@
         </div>
         <div class="stat-row custom-stat">
           <input type="hidden" name="custom1_key" value="{{ form.custom1_key }}">
-          <input type="text" name="custom1_emoji" required value="{{ form.custom1_emoji }}" placeholder="🙂" maxlength="8">
-          <input type="text" name="custom1_label" required value="{{ form.custom1_label }}" placeholder="Своя характеристика">
-          <input type="number" name="custom1_min" min="0" max="100" required value="{{ form.custom1_min }}" placeholder="от">
-          <input type="number" name="custom1_max" min="0" max="100" required value="{{ form.custom1_max }}" placeholder="до">
+          <input class="stat-emoji" type="text" name="custom1_emoji" required value="{{ form.custom1_emoji }}" placeholder="🙂" maxlength="8">
+          <input class="stat-label" type="text" name="custom1_label" required value="{{ form.custom1_label }}" placeholder="Своя характеристика">
+          <input class="stat-min" type="number" name="custom1_min" min="0" max="100" required value="{{ form.custom1_min }}" placeholder="от">
+          <input class="stat-max" type="number" name="custom1_max" min="0" max="100" required value="{{ form.custom1_max }}" placeholder="до">
         </div>
         <div class="stat-row custom-stat">
           <input type="hidden" name="custom2_key" value="{{ form.custom2_key }}">
-          <input type="text" name="custom2_emoji" required value="{{ form.custom2_emoji }}" placeholder="✨" maxlength="8">
-          <input type="text" name="custom2_label" required value="{{ form.custom2_label }}" placeholder="Своя характеристика">
-          <input type="number" name="custom2_min" min="0" max="100" required value="{{ form.custom2_min }}" placeholder="от">
-          <input type="number" name="custom2_max" min="0" max="100" required value="{{ form.custom2_max }}" placeholder="до">
+          <input class="stat-emoji" type="text" name="custom2_emoji" required value="{{ form.custom2_emoji }}" placeholder="✨" maxlength="8">
+          <input class="stat-label" type="text" name="custom2_label" required value="{{ form.custom2_label }}" placeholder="Своя характеристика">
+          <input class="stat-min" type="number" name="custom2_min" min="0" max="100" required value="{{ form.custom2_min }}" placeholder="от">
+          <input class="stat-max" type="number" name="custom2_max" min="0" max="100" required value="{{ form.custom2_max }}" placeholder="до">
         </div>
       </div>
     </div>
