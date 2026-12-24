@@ -15,7 +15,7 @@ class Settings(BaseSettings):
 
     bot_token: str = ""
     admin_password: str = "change-me"
-    timezone: str = "GMT"
+    timezone: str = "UTC"
     web_host: str = "127.0.0.1"
     web_port: int = 8741
     database_path: Path = Path("data/catbot.db")
