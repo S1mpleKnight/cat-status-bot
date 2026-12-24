@@ -15,7 +15,7 @@
         <img src="/static/favicon.svg" alt="">
         <div>
           <h1>Какой ты сегодня кот</h1>
-          <p>Колода, стикеры, тексты и статистика.</p>
+          <p>Колода, картинки, тексты и статистика.</p>
         </div>
       </div>
       <nav>
@@ -25,6 +25,7 @@
         <a href="/stats" class="{{ 'active' if request.url.path == '/stats' else '' }}">Статистика</a>
         <a href="/settings" class="{{ 'active' if request.url.path == '/settings' else '' }}">Настройки</a>
         <form method="post" action="/logout">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit">Выйти</button>
         </form>
       </nav>
