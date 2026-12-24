@@ -193,6 +193,18 @@ class CatForecast:
     sort_order: int
 
 
+STAT_MOOD = "mood"
+STAT_LUCK = "luck"
+STAT_SANITY = "sanity"
+STAT_CUSTOM_1 = "custom_1"
+STAT_CUSTOM_2 = "custom_2"
+BUILTIN_STATS = (
+    (STAT_MOOD, "😊", "Настроение", 10),
+    (STAT_LUCK, "🍀", "Удача", 20),
+    (STAT_SANITY, "🧠", "Адекватность", 30),
+)
+
+
 @dataclass(frozen=True)
 class CatStat:
     """One stored stat range for a cat."""
@@ -205,6 +217,29 @@ class CatStat:
     min_percent: int
     max_percent: int
     sort_order: int
+
+
+@dataclass(frozen=True)
+class CardStat:
+    """Stat range submitted by the admin card form."""
+
+    stat_key: str
+    label: str
+    emoji: str
+    min_percent: int
+    max_percent: int
+    sort_order: int
+
+
+@dataclass(frozen=True)
+class CatCard:
+    """A cat together with the phrases, forecast, and stats shown in admin."""
+
+    cat: Cat
+    main_phrase: str
+    extra_phrases: tuple[str, ...]
+    forecast: str
+    stats: tuple[CatStat, ...]
 
 
 @dataclass(frozen=True)
@@ -513,6 +548,27 @@ class Database:
                 return None
             return await self._cat_from_row(conn, row)
 
+    async def get_cat_card(self, cat_id: int) -> CatCard | None:
+        """Load a cat together with phrases, forecast, and percent ranges."""
+        cat = await self.get_cat(cat_id)
+        if cat is None:
+            return None
+        main_phrase = ""
+        extra_phrases: list[str] = []
+        for phrase in cat.phrases:
+            if phrase.kind == "main" and not main_phrase:
+                main_phrase = phrase.body
+            elif phrase.kind == "extra":
+                extra_phrases.append(phrase.body)
+        forecast = cat.forecasts[0].body if cat.forecasts else ""
+        return CatCard(
+            cat=cat,
+            main_phrase=main_phrase,
+            extra_phrases=tuple(extra_phrases),
+            forecast=forecast,
+            stats=cat.stats,
+        )
+
     async def count_cats(self) -> int:
         async with self.connect() as conn:
             cursor = await conn.execute("SELECT COUNT(*) AS n FROM cats")
@@ -631,6 +687,71 @@ class Database:
                     stats=stats if stats is not None else existing[2],
                 )
             await conn.commit()
+
+    async def save_cat_card(
+        self,
+        *,
+        cat_id: int | None,
+        name: str,
+        character: str,
+        main_phrase: str,
+        extra_phrases: list[str],
+        forecast: str,
+        stats: Sequence[CardStat],
+        weight: int,
+        image_path: str | None,
+        enabled: bool,
+        sort_order: int,
+    ) -> int:
+        """Create or replace a cat card, including phrases, forecast, and stats."""
+        phrases = [
+            PhraseDraft(kind="main", body=main_phrase, sort_order=10),
+            *[
+                PhraseDraft(kind="extra", body=phrase, sort_order=(index + 2) * 10)
+                for index, phrase in enumerate(extra_phrases)
+            ],
+        ]
+        forecasts = [ForecastDraft(body=forecast, sort_order=10)]
+        stat_drafts = [
+            StatDraft(
+                stat_key=stat.stat_key,
+                label=stat.label,
+                emoji=stat.emoji,
+                min_percent=stat.min_percent,
+                max_percent=stat.max_percent,
+                sort_order=stat.sort_order,
+            )
+            for stat in stats
+        ]
+        if cat_id is None:
+            return await self.create_cat(
+                name=name,
+                description=character,
+                weight=weight,
+                image_path=image_path,
+                enabled=enabled,
+                sort_order=sort_order,
+                character=character,
+                phrases=phrases,
+                forecasts=forecasts,
+                stats=stat_drafts,
+            )
+        existing = await self.get_cat(cat_id)
+        description = existing.description if existing is not None else character
+        await self.update_cat(
+            cat_id=cat_id,
+            name=name,
+            description=description,
+            weight=weight,
+            image_path=image_path,
+            enabled=enabled,
+            sort_order=sort_order,
+            character=character,
+            phrases=phrases,
+            forecasts=forecasts,
+            stats=stat_drafts,
+        )
+        return cat_id
 
     async def set_cat_telegram_file_id(
         self, cat_id: int, telegram_file_id: str | None

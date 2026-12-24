@@ -4,7 +4,7 @@
 <div class="page-head">
   <div>
     <h2>Колода статусов</h2>
-    <p class="muted">Картинки хранятся квадратом 512×512, как стикер Telegram.</p>
+    <p class="muted">Картинки хранятся как WEBP с исходными пропорциями.</p>
   </div>
   <a class="btn primary" href="/cats/new">Добавить кота</a>
 </div>
@@ -26,7 +26,7 @@
               <span class="badge off">выключен</span>
             {% endif %}
           </div>
-          <p class="muted">{{ cat.description }}</p>
+          <p class="muted">{{ cat.character or cat.description }}</p>
           <div class="cat-meta">
             <span class="muted">вес {{ cat.weight }}</span>
             <a href="/cats/{{ cat.id }}">Изменить</a>

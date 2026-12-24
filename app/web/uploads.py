@@ -1,11 +1,11 @@
-"""Validate uploaded cat images and save them as sticker WEBP files."""
+"""Validate uploaded cat images and save them as WEBP files."""
 
 from __future__ import annotations
 
 import uuid
 from pathlib import Path
 
-from app.images import prepare_sticker_image
+from app.images import prepare_card_image, prepare_sticker_image
 
 ALLOWED_IMAGE_TYPES = {
     "image/jpeg": ".jpg",
@@ -41,6 +41,16 @@ def save_sticker_upload(data: bytes, upload_dir: Path) -> str:
     """Validate the upload, convert it to a 512px WEBP sticker, and save it."""
     validate_image_bytes(data)
     prepared = prepare_sticker_image(data)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    path = upload_dir / f"{uuid.uuid4().hex}.webp"
+    path.write_bytes(prepared)
+    return str(path)
+
+
+def save_card_upload(data: bytes, upload_dir: Path) -> str:
+    """Validate the upload, keep its proportions as WEBP, and save it."""
+    validate_image_bytes(data)
+    prepared = prepare_card_image(data)
     upload_dir.mkdir(parents=True, exist_ok=True)
     path = upload_dir / f"{uuid.uuid4().hex}.webp"
     path.write_bytes(prepared)

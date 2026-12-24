@@ -10,7 +10,9 @@ STICKER_SIZE = 512
 STICKER_MAX_BYTES = 512 * 1024
 TARGET_BYTES = 120 * 1024
 CARD_MAX_SIDE = 1280
+MAX_LONG_SIDE = CARD_MAX_SIDE
 CARD_WEBP_QUALITY = 86
+WEBP_QUALITY = CARD_WEBP_QUALITY
 
 
 def prepare_sticker_image(data: bytes) -> bytes:
@@ -49,7 +51,11 @@ def _open_image(data: bytes) -> Image.Image:
     except OSError as exc:
         raise ValueError("Не удалось прочитать картинку.") from exc
     transposed = ImageOps.exif_transpose(image)
-    return transposed.convert("RGBA")
+    if transposed.mode in {"RGB", "RGBA"}:
+        return transposed
+    if "A" in transposed.getbands():
+        return transposed.convert("RGBA")
+    return transposed.convert("RGB")
 
 
 def _crop_square(image: Image.Image) -> Image.Image:
