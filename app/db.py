@@ -132,6 +132,7 @@ DEFAULT_TEMPLATES = {
         "{user}, сегодня ты — <b>{cat}</b>!\n"
         "{character}\n\n"
         "{phrase}\n\n"
+        "{extra}\n\n"
         "🔮 {forecast}\n\n"
         "{stats}"
     ),
@@ -140,11 +141,12 @@ DEFAULT_TEMPLATES = {
         "Этот статус держится до полуночи.\n"
         "{character}\n\n"
         "{phrase}\n\n"
+        "{extra}\n\n"
         "🔮 {forecast}\n\n"
         "{stats}"
     ),
     "chat_board_header": "Коты чата на {date}:",
-    "chat_board_line": "• {user} — {cat}",
+    "chat_board_line": "{user} — {cat}",
     "chat_board_empty": "Сегодня в этом чате ещё никто не вытянул кота. Напишите /cat.",
     "no_cats": "Пока нет ни одного включённого кота. Добавьте статусы в админке.",
     "stats_header": "Статистика выпадений:",
@@ -659,6 +661,131 @@ class Database:
             await conn.execute("DELETE FROM cat_stats")
             await conn.execute("DELETE FROM cats")
             await conn.commit()
+
+    async def add_cat_phrase(self, cat_id: int, kind: str, body: str) -> int:
+        """Store a main or extra phrase for a cat."""
+        if kind not in {"main", "extra"}:
+            raise ValueError("phrase kind must be main or extra")
+        async with self.connect() as conn:
+            cursor = await conn.execute(
+                """
+                INSERT INTO cat_phrases(cat_id, kind, body, sort_order)
+                VALUES (?, ?, ?, ?)
+                """,
+                (cat_id, kind, body, 0),
+            )
+            await conn.commit()
+            return int(cursor.lastrowid)
+
+    async def list_cat_phrases(
+        self, cat_id: int, kind: str | None = None
+    ) -> list[CatPhrase]:
+        """Return stored phrases for a cat, optionally filtered by kind."""
+        query = "SELECT * FROM cat_phrases WHERE cat_id = ?"
+        params: list[Any] = [cat_id]
+        if kind is not None:
+            query += " AND kind = ?"
+            params.append(kind)
+        query += " ORDER BY sort_order, id"
+        async with self.connect() as conn:
+            cursor = await conn.execute(query, params)
+            rows = await cursor.fetchall()
+            return [_row_to_phrase(row) for row in rows]
+
+    async def add_cat_forecast(self, cat_id: int, body: str) -> int:
+        """Store a forecast line for a cat."""
+        async with self.connect() as conn:
+            cursor = await conn.execute(
+                """
+                INSERT INTO cat_forecasts(cat_id, body, sort_order)
+                VALUES (?, ?, ?)
+                """,
+                (cat_id, body, 0),
+            )
+            await conn.commit()
+            return int(cursor.lastrowid)
+
+    async def list_cat_forecasts(self, cat_id: int) -> list[CatForecast]:
+        """Return stored forecasts for a cat."""
+        async with self.connect() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM cat_forecasts
+                WHERE cat_id = ?
+                ORDER BY sort_order, id
+                """,
+                (cat_id,),
+            )
+            rows = await cursor.fetchall()
+            return [_row_to_forecast(row) for row in rows]
+
+    async def add_cat_stat(
+        self,
+        cat_id: int,
+        min_percent: int,
+        max_percent: int,
+        label: str,
+        emoji: str,
+        sort_order: int = 0,
+        stat_key: str = "",
+    ) -> int:
+        """Store one named stat range for a cat."""
+        async with self.connect() as conn:
+            cursor = await conn.execute(
+                """
+                INSERT INTO cat_stats(
+                    cat_id, stat_key, label, emoji, min_percent, max_percent,
+                    sort_order
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cat_id,
+                    stat_key or label,
+                    label,
+                    emoji,
+                    min_percent,
+                    max_percent,
+                    sort_order,
+                ),
+            )
+            await conn.commit()
+            return int(cursor.lastrowid)
+
+    async def list_cat_stats(self, cat_id: int) -> list[CatStat]:
+        """Return stored stats for a cat in display order."""
+        async with self.connect() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT * FROM cat_stats
+                WHERE cat_id = ?
+                ORDER BY sort_order, id
+                """,
+                (cat_id,),
+            )
+            rows = await cursor.fetchall()
+            return [_row_to_stat(row) for row in rows]
+
+    async def list_recent_cat_ids(
+        self,
+        chat_id: int,
+        user_id: int,
+        start_date: str,
+        end_date: str,
+    ) -> set[int]:
+        """Return cat ids rolled by this user in this chat in [start, end)."""
+        async with self.connect() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT DISTINCT cat_id
+                FROM daily_rolls
+                WHERE chat_id = ? AND user_id = ?
+                  AND roll_date >= ? AND roll_date < ?
+                """,
+                (chat_id, user_id, start_date, end_date),
+            )
+            rows = await cursor.fetchall()
+            return {int(row["cat_id"]) for row in rows}
 
     async def get_roll(
         self, chat_id: int, user_id: int, roll_date: str
