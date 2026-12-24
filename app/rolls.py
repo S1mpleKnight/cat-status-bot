@@ -65,7 +65,7 @@ async def get_or_create_roll(
     rng: random.Random | None = None,
 ) -> RollResult:
     """Return today's roll for this chat member, creating it on first request."""
-    tz_name = await db.get_setting("timezone", "GMT")
+    tz_name = await db.get_setting("timezone", "UTC")
     roll_date = today_in_timezone(tz_name)
     existing = await db.get_roll(chat_id, user_id, roll_date)
     if existing is not None:

@@ -20,12 +20,12 @@ async def db(tmp_path: Path):
 
 
 def test_today_in_timezone_uses_calendar_date():
-    assert len(today_in_timezone("GMT")) == 10
+    assert len(today_in_timezone("UTC")) == 10
 
 
 @pytest.mark.asyncio
-async def test_default_timezone_is_gmt(db):
-    assert await db.get_setting("timezone") == "GMT"
+async def test_default_timezone_is_utc(db):
+    assert await db.get_setting("timezone") == "UTC"
 
 
 def test_render_template_escapes_user_input():
@@ -113,4 +113,8 @@ async def test_seed_fills_empty_deck(tmp_path: Path):
     await database.init()
     await seed_defaults(database)
     cats = await database.list_cats()
-    assert len(cats) >= 8
+    assert len(cats) == 32
+    assert cats[0].catalog_no == 1
+    assert cats[0].phrases
+    assert cats[0].forecasts
+    assert cats[0].stats

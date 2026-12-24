@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import aiosqlite
 
+from app.catalog import DECK_CATALOG
 from app.config import get_settings
 
 SCHEMA = """
@@ -24,12 +25,43 @@ CREATE TABLE IF NOT EXISTS cats (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
+    character TEXT NOT NULL DEFAULT '',
+    catalog_no INTEGER,
     weight INTEGER NOT NULL DEFAULT 1,
     image_path TEXT,
     telegram_file_id TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cat_phrases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cat_id INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('main', 'extra')),
+    body TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (cat_id) REFERENCES cats(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS cat_forecasts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cat_id INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (cat_id) REFERENCES cats(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS cat_stats (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cat_id INTEGER NOT NULL,
+    stat_key TEXT NOT NULL,
+    label TEXT NOT NULL,
+    emoji TEXT NOT NULL DEFAULT '',
+    min_percent INTEGER NOT NULL,
+    max_percent INTEGER NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (cat_id) REFERENCES cats(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS daily_rolls (
@@ -42,6 +74,11 @@ CREATE TABLE IF NOT EXISTS daily_rolls (
     roll_date TEXT NOT NULL,
     cat_id INTEGER NOT NULL,
     rolled_at TEXT NOT NULL,
+    character_text TEXT,
+    phrase_main TEXT,
+    phrase_extra TEXT,
+    forecast_text TEXT,
+    stats_json TEXT,
     UNIQUE (chat_id, user_id, roll_date),
     FOREIGN KEY (cat_id) REFERENCES cats(id)
 );
@@ -54,6 +91,10 @@ CREATE TABLE IF NOT EXISTS message_templates (
 CREATE INDEX IF NOT EXISTS idx_rolls_date ON daily_rolls(roll_date);
 CREATE INDEX IF NOT EXISTS idx_rolls_chat ON daily_rolls(chat_id, roll_date);
 CREATE INDEX IF NOT EXISTS idx_rolls_cat ON daily_rolls(cat_id);
+CREATE INDEX IF NOT EXISTS idx_rolls_user ON daily_rolls(chat_id, user_id, rolled_at);
+CREATE INDEX IF NOT EXISTS idx_phrases_cat ON cat_phrases(cat_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_forecasts_cat ON cat_forecasts(cat_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_stats_cat ON cat_stats(cat_id, sort_order);
 
 CREATE TABLE IF NOT EXISTS login_attempts (
     client_ip TEXT PRIMARY KEY,
@@ -62,7 +103,7 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 );
 """
 
-DEFAULT_TEMPLATES = {
+OLD_DEFAULT_TEMPLATES = {
     "first_roll": ("{user}, сегодня ты — <b>{cat}</b>!\n{description}"),
     "repeat_roll": (
         "{user}, сегодня ты уже <b>{cat}</b>.\n"
@@ -86,14 +127,117 @@ DEFAULT_TEMPLATES = {
     ),
 }
 
+DEFAULT_TEMPLATES = {
+    "first_roll": (
+        "{user}, сегодня ты — <b>{cat}</b>!\n"
+        "{character}\n\n"
+        "{phrase}\n\n"
+        "🔮 {forecast}\n\n"
+        "{stats}"
+    ),
+    "repeat_roll": (
+        "{user}, сегодня ты уже <b>{cat}</b>.\n"
+        "Этот статус держится до полуночи.\n"
+        "{character}\n\n"
+        "{phrase}\n\n"
+        "🔮 {forecast}\n\n"
+        "{stats}"
+    ),
+    "chat_board_header": "Коты чата на {date}:",
+    "chat_board_line": "• {user} — {cat}",
+    "chat_board_empty": "Сегодня в этом чате ещё никто не вытянул кота. Напишите /cat.",
+    "no_cats": "Пока нет ни одного включённого кота. Добавьте статусы в админке.",
+    "stats_header": "Статистика выпадений:",
+    "stats_line": "• {cat}: {count} ({percent}%)",
+    "stats_empty": "Пока нет ни одного выпадения.",
+    "help": (
+        "Я выдаю каждому свой статус «какой ты сегодня кот» "
+        "и держу его до полуночи.\n\n"
+        "/cat — узнать своего кота на сегодня\n"
+        "/cats — кто какой кот в этом чате\n"
+        "/stats — статистика выпадений\n"
+        "/help — эта справка"
+    ),
+    "roll_stats_line": "{emoji} {label}: {percent}%",
+    "roll_forecast": "🔮 {forecast}",
+}
+
 DEFAULT_SETTINGS = {
-    "timezone": "GMT",
+    "timezone": "UTC",
     "bot_title": "Какой ты сегодня кот",
 }
+
+REWRITE_TIMEZONES = {"GMT", "Europe/Warsaw"}
+
+
+@dataclass(frozen=True)
+class CatPhrase:
+    """One stored phrase for a cat."""
+
+    id: int
+    cat_id: int
+    kind: str
+    body: str
+    sort_order: int
+
+
+@dataclass(frozen=True)
+class CatForecast:
+    """One stored forecast for a cat."""
+
+    id: int
+    cat_id: int
+    body: str
+    sort_order: int
+
+
+@dataclass(frozen=True)
+class CatStat:
+    """One stored stat range for a cat."""
+
+    id: int
+    cat_id: int
+    stat_key: str
+    label: str
+    emoji: str
+    min_percent: int
+    max_percent: int
+    sort_order: int
+
+
+@dataclass(frozen=True)
+class PhraseDraft:
+    """Phrase payload used when creating or updating a cat."""
+
+    kind: str
+    body: str
+    sort_order: int = 0
+
+
+@dataclass(frozen=True)
+class ForecastDraft:
+    """Forecast payload used when creating or updating a cat."""
+
+    body: str
+    sort_order: int = 0
+
+
+@dataclass(frozen=True)
+class StatDraft:
+    """Stat payload used when creating or updating a cat."""
+
+    stat_key: str
+    label: str
+    emoji: str
+    min_percent: int
+    max_percent: int
+    sort_order: int = 0
 
 
 @dataclass(frozen=True)
 class Cat:
+    """A cat status with optional nested catalog fields."""
+
     id: int
     name: str
     description: str
@@ -102,10 +246,17 @@ class Cat:
     telegram_file_id: str | None
     enabled: bool
     sort_order: int
+    character: str = ""
+    catalog_no: int | None = None
+    phrases: tuple[CatPhrase, ...] = field(default_factory=tuple)
+    forecasts: tuple[CatForecast, ...] = field(default_factory=tuple)
+    stats: tuple[CatStat, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
 class DailyRoll:
+    """A stored daily roll, including the card snapshot when present."""
+
     id: int
     chat_id: int
     chat_title: str | None
@@ -119,13 +270,24 @@ class DailyRoll:
     cat_description: str
     cat_image_path: str | None
     cat_telegram_file_id: str | None
+    character_text: str | None = None
+    phrase_main: str | None = None
+    phrase_extra: str | None = None
+    forecast_text: str | None = None
+    stats_json: str | None = None
+    cat_character: str = ""
 
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _row_to_cat(row: aiosqlite.Row) -> Cat:
+def _row_to_cat(
+    row: aiosqlite.Row,
+    phrases: Sequence[CatPhrase] = (),
+    forecasts: Sequence[CatForecast] = (),
+    stats: Sequence[CatStat] = (),
+) -> Cat:
     return Cat(
         id=row["id"],
         name=row["name"],
@@ -134,6 +296,43 @@ def _row_to_cat(row: aiosqlite.Row) -> Cat:
         image_path=row["image_path"],
         telegram_file_id=row["telegram_file_id"],
         enabled=bool(row["enabled"]),
+        sort_order=row["sort_order"],
+        character=row["character"] or "",
+        catalog_no=row["catalog_no"],
+        phrases=tuple(phrases),
+        forecasts=tuple(forecasts),
+        stats=tuple(stats),
+    )
+
+
+def _row_to_phrase(row: aiosqlite.Row) -> CatPhrase:
+    return CatPhrase(
+        id=row["id"],
+        cat_id=row["cat_id"],
+        kind=row["kind"],
+        body=row["body"],
+        sort_order=row["sort_order"],
+    )
+
+
+def _row_to_forecast(row: aiosqlite.Row) -> CatForecast:
+    return CatForecast(
+        id=row["id"],
+        cat_id=row["cat_id"],
+        body=row["body"],
+        sort_order=row["sort_order"],
+    )
+
+
+def _row_to_stat(row: aiosqlite.Row) -> CatStat:
+    return CatStat(
+        id=row["id"],
+        cat_id=row["cat_id"],
+        stat_key=row["stat_key"],
+        label=row["label"],
+        emoji=row["emoji"],
+        min_percent=row["min_percent"],
+        max_percent=row["max_percent"],
         sort_order=row["sort_order"],
     )
 
@@ -153,10 +352,18 @@ def _row_to_roll(row: aiosqlite.Row) -> DailyRoll:
         cat_description=row["cat_description"],
         cat_image_path=row["cat_image_path"],
         cat_telegram_file_id=row["cat_telegram_file_id"],
+        character_text=row["character_text"],
+        phrase_main=row["phrase_main"],
+        phrase_extra=row["phrase_extra"],
+        forecast_text=row["forecast_text"],
+        stats_json=row["stats_json"],
+        cat_character=row["cat_character"] or "",
     )
 
 
 class Database:
+    """Async SQLite access for cats, rolls, settings, and templates."""
+
     def __init__(self, path: Path) -> None:
         self.path = path
 
@@ -191,10 +398,30 @@ class Database:
             await conn.commit()
 
     async def _migrate(self, conn: aiosqlite.Connection) -> None:
-        cursor = await conn.execute("PRAGMA table_info(cats)")
-        columns = {row["name"] for row in await cursor.fetchall()}
-        if "telegram_file_id" not in columns:
+        cat_columns = await self._table_columns(conn, "cats")
+        if "telegram_file_id" not in cat_columns:
             await conn.execute("ALTER TABLE cats ADD COLUMN telegram_file_id TEXT")
+        if "character" not in cat_columns:
+            await conn.execute(
+                "ALTER TABLE cats ADD COLUMN character TEXT NOT NULL DEFAULT ''"
+            )
+        if "catalog_no" not in cat_columns:
+            await conn.execute("ALTER TABLE cats ADD COLUMN catalog_no INTEGER")
+
+        roll_columns = await self._table_columns(conn, "daily_rolls")
+        for column in (
+            "character_text",
+            "phrase_main",
+            "phrase_extra",
+            "forecast_text",
+            "stats_json",
+        ):
+            if column not in roll_columns:
+                await conn.execute(f"ALTER TABLE daily_rolls ADD COLUMN {column} TEXT")
+
+    async def _table_columns(self, conn: aiosqlite.Connection, table: str) -> set[str]:
+        cursor = await conn.execute(f"PRAGMA table_info({table})")
+        return {row["name"] for row in await cursor.fetchall()}
 
     async def get_setting(self, key: str, default: str = "") -> str:
         async with self.connect() as conn:
@@ -250,6 +477,22 @@ class Database:
             )
             await conn.commit()
 
+    async def apply_catalog_settings_migration(self) -> None:
+        """Rewrite default timezone and untouched templates for the new deck."""
+        timezone = await self.get_setting("timezone", "UTC")
+        if timezone in REWRITE_TIMEZONES:
+            await self.set_setting("timezone", "UTC")
+
+        templates = await self.get_all_templates()
+        for key, old_body in OLD_DEFAULT_TEMPLATES.items():
+            stored = templates.get(key)
+            if stored == old_body:
+                await self.set_template(key, DEFAULT_TEMPLATES[key])
+        for key, body in DEFAULT_TEMPLATES.items():
+            current = await self.get_template(key)
+            if not current:
+                await self.set_template(key, body)
+
     async def list_cats(self, enabled_only: bool = False) -> list[Cat]:
         query = "SELECT * FROM cats"
         if enabled_only:
@@ -258,13 +501,15 @@ class Database:
         async with self.connect() as conn:
             cursor = await conn.execute(query)
             rows = await cursor.fetchall()
-            return [_row_to_cat(row) for row in rows]
+            return [await self._cat_from_row(conn, row) for row in rows]
 
     async def get_cat(self, cat_id: int) -> Cat | None:
         async with self.connect() as conn:
             cursor = await conn.execute("SELECT * FROM cats WHERE id = ?", (cat_id,))
             row = await cursor.fetchone()
-            return _row_to_cat(row) if row else None
+            if row is None:
+                return None
+            return await self._cat_from_row(conn, row)
 
     async def count_cats(self) -> int:
         async with self.connect() as conn:
@@ -280,19 +525,26 @@ class Database:
         image_path: str | None,
         enabled: bool = True,
         sort_order: int = 0,
+        character: str = "",
+        catalog_no: int | None = None,
+        phrases: Sequence[PhraseDraft] | None = None,
+        forecasts: Sequence[ForecastDraft] | None = None,
+        stats: Sequence[StatDraft] | None = None,
     ) -> int:
         async with self.connect() as conn:
             cursor = await conn.execute(
                 """
                 INSERT INTO cats(
-                    name, description, weight, image_path,
+                    name, description, character, catalog_no, weight, image_path,
                     enabled, sort_order, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     name,
                     description,
+                    character,
+                    catalog_no,
                     max(1, weight),
                     image_path,
                     1 if enabled else 0,
@@ -300,8 +552,16 @@ class Database:
                     _now_iso(),
                 ),
             )
+            cat_id = int(cursor.lastrowid)
+            await self._replace_nested(
+                conn,
+                cat_id,
+                phrases=phrases or (),
+                forecasts=forecasts or (),
+                stats=stats or (),
+            )
             await conn.commit()
-            return int(cursor.lastrowid)
+            return cat_id
 
     async def update_cat(
         self,
@@ -312,12 +572,33 @@ class Database:
         image_path: str | None,
         enabled: bool,
         sort_order: int,
+        character: str | None = None,
+        catalog_no: int | None = None,
+        phrases: Sequence[PhraseDraft] | None = None,
+        forecasts: Sequence[ForecastDraft] | None = None,
+        stats: Sequence[StatDraft] | None = None,
     ) -> None:
         async with self.connect() as conn:
+            current = await conn.execute(
+                "SELECT character, catalog_no FROM cats WHERE id = ?",
+                (cat_id,),
+            )
+            row = await current.fetchone()
+            next_character = (
+                character
+                if character is not None
+                else (row["character"] if row else "")
+            )
+            next_catalog_no = (
+                catalog_no
+                if catalog_no is not None
+                else (row["catalog_no"] if row else None)
+            )
             await conn.execute(
                 """
                 UPDATE cats
-                SET name = ?, description = ?, weight = ?, image_path = ?,
+                SET name = ?, description = ?, character = ?, catalog_no = ?,
+                    weight = ?, image_path = ?,
                     telegram_file_id = CASE
                         WHEN image_path IS ? THEN telegram_file_id
                         ELSE NULL
@@ -328,6 +609,8 @@ class Database:
                 (
                     name,
                     description,
+                    next_character,
+                    next_catalog_no,
                     max(1, weight),
                     image_path,
                     image_path,
@@ -336,6 +619,15 @@ class Database:
                     cat_id,
                 ),
             )
+            if phrases is not None or forecasts is not None or stats is not None:
+                existing = await self._load_nested(conn, cat_id)
+                await self._replace_nested(
+                    conn,
+                    cat_id,
+                    phrases=phrases if phrases is not None else existing[0],
+                    forecasts=forecasts if forecasts is not None else existing[1],
+                    stats=stats if stats is not None else existing[2],
+                )
             await conn.commit()
 
     async def set_cat_telegram_file_id(
@@ -352,7 +644,20 @@ class Database:
     async def delete_cat(self, cat_id: int) -> None:
         async with self.connect() as conn:
             await conn.execute("DELETE FROM daily_rolls WHERE cat_id = ?", (cat_id,))
+            await conn.execute("DELETE FROM cat_phrases WHERE cat_id = ?", (cat_id,))
+            await conn.execute("DELETE FROM cat_forecasts WHERE cat_id = ?", (cat_id,))
+            await conn.execute("DELETE FROM cat_stats WHERE cat_id = ?", (cat_id,))
             await conn.execute("DELETE FROM cats WHERE id = ?", (cat_id,))
+            await conn.commit()
+
+    async def delete_all_cats_and_rolls(self) -> None:
+        """Remove every cat, nested catalog row, and daily roll."""
+        async with self.connect() as conn:
+            await conn.execute("DELETE FROM daily_rolls")
+            await conn.execute("DELETE FROM cat_phrases")
+            await conn.execute("DELETE FROM cat_forecasts")
+            await conn.execute("DELETE FROM cat_stats")
+            await conn.execute("DELETE FROM cats")
             await conn.commit()
 
     async def get_roll(
@@ -362,6 +667,7 @@ class Database:
             cursor = await conn.execute(
                 """
                 SELECT r.*, c.name AS cat_name, c.description AS cat_description,
+                       c.character AS cat_character,
                        c.image_path AS cat_image_path,
                        c.telegram_file_id AS cat_telegram_file_id
                 FROM daily_rolls r
@@ -382,14 +688,20 @@ class Database:
         display_name: str,
         roll_date: str,
         cat_id: int,
+        character_text: str | None = None,
+        phrase_main: str | None = None,
+        phrase_extra: str | None = None,
+        forecast_text: str | None = None,
+        stats_json: str | None = None,
     ) -> DailyRoll:
         async with self.connect() as conn:
             await conn.execute(
                 """
                 INSERT INTO daily_rolls(
                     chat_id, chat_title, user_id, username, display_name,
-                    roll_date, cat_id, rolled_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    roll_date, cat_id, rolled_at, character_text, phrase_main,
+                    phrase_extra, forecast_text, stats_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     chat_id,
@@ -400,6 +712,11 @@ class Database:
                     roll_date,
                     cat_id,
                     _now_iso(),
+                    character_text,
+                    phrase_main,
+                    phrase_extra,
+                    forecast_text,
+                    stats_json,
                 ),
             )
             await conn.commit()
@@ -408,11 +725,67 @@ class Database:
             raise RuntimeError("Не удалось сохранить выпадение")
         return roll
 
+    async def save_roll_snapshot(
+        self,
+        roll_id: int,
+        *,
+        character_text: str | None,
+        phrase_main: str | None,
+        phrase_extra: str | None,
+        forecast_text: str | None,
+        stats_json: str | None,
+    ) -> None:
+        """Store the card snapshot that was shown for this roll."""
+        async with self.connect() as conn:
+            await conn.execute(
+                """
+                UPDATE daily_rolls
+                SET character_text = ?, phrase_main = ?, phrase_extra = ?,
+                    forecast_text = ?, stats_json = ?
+                WHERE id = ?
+                """,
+                (
+                    character_text,
+                    phrase_main,
+                    phrase_extra,
+                    forecast_text,
+                    stats_json,
+                    roll_id,
+                ),
+            )
+            await conn.commit()
+
+    async def list_recent_rolls(
+        self,
+        chat_id: int,
+        user_id: int,
+        limit: int = 20,
+    ) -> list[DailyRoll]:
+        """Return recent rolls for cooldown lookup by chat and user."""
+        async with self.connect() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT r.*, c.name AS cat_name, c.description AS cat_description,
+                       c.character AS cat_character,
+                       c.image_path AS cat_image_path,
+                       c.telegram_file_id AS cat_telegram_file_id
+                FROM daily_rolls r
+                JOIN cats c ON c.id = r.cat_id
+                WHERE r.chat_id = ? AND r.user_id = ?
+                ORDER BY r.rolled_at DESC, r.id DESC
+                LIMIT ?
+                """,
+                (chat_id, user_id, max(1, limit)),
+            )
+            rows = await cursor.fetchall()
+            return [_row_to_roll(row) for row in rows]
+
     async def list_chat_rolls(self, chat_id: int, roll_date: str) -> list[DailyRoll]:
         async with self.connect() as conn:
             cursor = await conn.execute(
                 """
                 SELECT r.*, c.name AS cat_name, c.description AS cat_description,
+                       c.character AS cat_character,
                        c.image_path AS cat_image_path,
                        c.telegram_file_id AS cat_telegram_file_id
                 FROM daily_rolls r
@@ -557,9 +930,122 @@ class Database:
         payload = {
             "settings": await self.get_all_settings(),
             "templates": await self.get_all_templates(),
-            "cats": [cat.__dict__ for cat in await self.list_cats()],
+            "cats": [self._cat_export(cat) for cat in await self.list_cats()],
         }
         return json.dumps(payload, ensure_ascii=False, indent=2)
+
+    async def catalog_is_current(self) -> bool:
+        return await self.get_setting("deck_catalog") == DECK_CATALOG
+
+    async def _cat_from_row(
+        self, conn: aiosqlite.Connection, row: aiosqlite.Row
+    ) -> Cat:
+        phrases, forecasts, stats = await self._load_nested(conn, int(row["id"]))
+        return _row_to_cat(row, phrases, forecasts, stats)
+
+    async def _load_nested(
+        self, conn: aiosqlite.Connection, cat_id: int
+    ) -> tuple[list[CatPhrase], list[CatForecast], list[CatStat]]:
+        phrase_cursor = await conn.execute(
+            """
+            SELECT * FROM cat_phrases
+            WHERE cat_id = ?
+            ORDER BY sort_order, id
+            """,
+            (cat_id,),
+        )
+        forecast_cursor = await conn.execute(
+            """
+            SELECT * FROM cat_forecasts
+            WHERE cat_id = ?
+            ORDER BY sort_order, id
+            """,
+            (cat_id,),
+        )
+        stat_cursor = await conn.execute(
+            """
+            SELECT * FROM cat_stats
+            WHERE cat_id = ?
+            ORDER BY sort_order, id
+            """,
+            (cat_id,),
+        )
+        phrases = [_row_to_phrase(item) for item in await phrase_cursor.fetchall()]
+        forecasts = [
+            _row_to_forecast(item) for item in await forecast_cursor.fetchall()
+        ]
+        stats = [_row_to_stat(item) for item in await stat_cursor.fetchall()]
+        return phrases, forecasts, stats
+
+    async def _replace_nested(
+        self,
+        conn: aiosqlite.Connection,
+        cat_id: int,
+        phrases: Sequence[PhraseDraft | CatPhrase],
+        forecasts: Sequence[ForecastDraft | CatForecast],
+        stats: Sequence[StatDraft | CatStat],
+    ) -> None:
+        await conn.execute("DELETE FROM cat_phrases WHERE cat_id = ?", (cat_id,))
+        await conn.execute("DELETE FROM cat_forecasts WHERE cat_id = ?", (cat_id,))
+        await conn.execute("DELETE FROM cat_stats WHERE cat_id = ?", (cat_id,))
+        for index, phrase in enumerate(phrases):
+            await conn.execute(
+                """
+                INSERT INTO cat_phrases(cat_id, kind, body, sort_order)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    cat_id,
+                    phrase.kind,
+                    phrase.body,
+                    phrase.sort_order or (index + 1) * 10,
+                ),
+            )
+        for index, forecast in enumerate(forecasts):
+            await conn.execute(
+                """
+                INSERT INTO cat_forecasts(cat_id, body, sort_order)
+                VALUES (?, ?, ?)
+                """,
+                (cat_id, forecast.body, forecast.sort_order or (index + 1) * 10),
+            )
+        for index, stat in enumerate(stats):
+            await conn.execute(
+                """
+                INSERT INTO cat_stats(
+                    cat_id, stat_key, label, emoji, min_percent, max_percent,
+                    sort_order
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cat_id,
+                    stat.stat_key,
+                    stat.label,
+                    stat.emoji,
+                    stat.min_percent,
+                    stat.max_percent,
+                    stat.sort_order or (index + 1) * 10,
+                ),
+            )
+
+    def _cat_export(self, cat: Cat) -> dict[str, Any]:
+        payload = {
+            "id": cat.id,
+            "name": cat.name,
+            "description": cat.description,
+            "character": cat.character,
+            "catalog_no": cat.catalog_no,
+            "weight": cat.weight,
+            "image_path": cat.image_path,
+            "telegram_file_id": cat.telegram_file_id,
+            "enabled": cat.enabled,
+            "sort_order": cat.sort_order,
+            "phrases": [phrase.__dict__ for phrase in cat.phrases],
+            "forecasts": [forecast.__dict__ for forecast in cat.forecasts],
+            "stats": [stat.__dict__ for stat in cat.stats],
+        }
+        return payload
 
 
 _db: Database | None = None

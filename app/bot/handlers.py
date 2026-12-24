@@ -73,7 +73,7 @@ async def send_roll(target: Message, user: User, db: Database) -> None:
 
     template_key = "first_roll" if result.is_new else "repeat_roll"
     template = await db.get_template(template_key)
-    tz_name = await db.get_setting("timezone", "GMT")
+    tz_name = await db.get_setting("timezone", "UTC")
     text = render_template(
         template,
         {
@@ -126,7 +126,7 @@ async def send_roll_photo(
 
 
 async def send_chat_board(target: Message, db: Database) -> None:
-    tz_name = await db.get_setting("timezone", "GMT")
+    tz_name = await db.get_setting("timezone", "UTC")
     roll_date = today_in_timezone(tz_name)
     rolls = await db.list_chat_rolls(target.chat.id, roll_date)
     if not rolls:
