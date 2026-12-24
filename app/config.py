@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     )
 
     bot_token: str = ""
-    admin_password: str = "change-me"
+    admin_password: str = ""
     timezone: str = "GMT"
     web_host: str = "127.0.0.1"
     web_port: int = 8741
@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     backup_dir: Path = Path("data/backups")
     backup_keep: int = 14
     seed_image_dir: Path = Path("app/seed_images")
-    session_secret: str = "cat-of-the-day-local-session"
+    session_secret: str = ""
 
 
 @lru_cache
