@@ -6,6 +6,7 @@
   <a class="btn" href="/cats">Назад</a>
 </div>
 <form id="cat-form" class="form-layout" method="post" enctype="multipart/form-data" action="{{ '/cats/' ~ cat.id if cat else '/cats/new' }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="card stack">
     <label>Имя <input type="text" name="name" required value="{{ cat.name if cat else '' }}"></label>
     <label>Описание <textarea name="description">{{ cat.description if cat else '' }}</textarea></label>
@@ -40,6 +41,7 @@
 </form>
 {% if cat %}
 <form method="post" action="/cats/{{ cat.id }}/delete" style="margin-top: 16px;" onsubmit="return confirm('Удалить этого кота?');">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <button type="submit">Удалить кота</button>
 </form>
 {% endif %}

@@ -5,6 +5,7 @@
   <h2>Тексты бота</h2>
   <p class="muted">Можно использовать поля <code>{user}</code>, <code>{cat}</code>, <code>{description}</code>, <code>{date}</code>, <code>{chat}</code>, <code>{count}</code>, <code>{percent}</code>. HTML вроде <code>&lt;b&gt;</code> разрешён.</p>
   <form class="stack" method="post" action="/messages">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% for key, label in labels.items() %}
       <label>
         {{ label }}
