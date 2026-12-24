@@ -3,17 +3,28 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
 from zoneinfo import available_timezones
 
-from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi import FastAPI, Form, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.datastructures import FormData
+from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import get_settings
-from app.db import get_db
+from app.db import (
+    BUILTIN_STATS,
+    STAT_CUSTOM_1,
+    STAT_CUSTOM_2,
+    STAT_LUCK,
+    STAT_MOOD,
+    STAT_SANITY,
+    CardStat,
+    CatCard,
+    get_db,
+)
 from app.messages import validate_template
 from app.security import (
     client_ip,
@@ -28,7 +39,7 @@ from app.web.login_limit import (
     reset_login_attempts,
 )
 from app.web.secure_session import SecureSessionCookieMiddleware
-from app.web.uploads import save_validated_image
+from app.web.uploads import save_card_upload
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
@@ -98,13 +109,13 @@ def create_web_app() -> FastAPI:
         context.setdefault("csrf_token", ensure_csrf_token(request.session))
         return templates.TemplateResponse(request, name, context)
 
-    async def save_upload(upload: UploadFile | None) -> str | None:
+    async def save_upload(upload: StarletteUploadFile | None) -> str | None:
         if upload is None or not upload.filename:
             return None
         data = await upload.read()
         if not data:
             return None
-        return save_validated_image(data, settings.upload_dir)
+        return save_card_upload(data, settings.upload_dir)
 
     @app.get("/login", response_class=HTMLResponse)
     async def login_form(request: Request) -> HTMLResponse:
@@ -184,42 +195,60 @@ def create_web_app() -> FastAPI:
         redirect = require_login(request)
         if redirect:
             return redirect
-        return render(request, "cat_form.html", cat=None)
+        return render(
+            request,
+            "cat_form.html",
+            cat=None,
+            form=_blank_card_form(),
+        )
 
     @app.post("/cats/new")
-    async def cat_create(
-        request: Request,
-        name: str = Form(...),
-        description: str = Form(""),
-        weight: int = Form(1),
-        sort_order: int = Form(0),
-        enabled: str | None = Form(None),
-        image: Annotated[UploadFile | None, File()] = None,
-        csrf_token: str = Form(""),
-    ):
+    async def cat_create(request: Request):
         blocked = reject_cross_site(request)
         if blocked:
             return blocked
-        csrf_block = reject_bad_csrf(request, csrf_token)
+        form = await request.form()
+        token = form.get("csrf_token")
+        csrf_block = reject_bad_csrf(request, str(token) if token is not None else None)
         if csrf_block:
             return csrf_block
         redirect = require_login(request)
         if redirect:
             return redirect
+        parsed, error = _parse_card_form(form)
+        if error:
+            return render(
+                request,
+                "cat_form.html",
+                cat=None,
+                form=_form_values(form),
+                flash={"message": error, "error": True},
+            )
+        image = _upload_from_form(form)
         try:
             image_path = await save_upload(image)
         except ValueError as exc:
-            flash(request, str(exc), error=True)
-            return RedirectResponse("/cats/new", status_code=303)
-        await get_db().create_cat(
-            name=name.strip(),
-            description=description.strip(),
-            weight=weight,
+            return render(
+                request,
+                "cat_form.html",
+                cat=None,
+                form=_form_values(form),
+                flash={"message": str(exc), "error": True},
+            )
+        await get_db().save_cat_card(
+            cat_id=None,
+            name=parsed["name"],
+            character=parsed["character"],
+            main_phrase=parsed["main_phrase"],
+            extra_phrases=parsed["extra_phrases"],
+            forecast=parsed["forecast"],
+            stats=parsed["stats"],
+            weight=parsed["weight"],
             image_path=image_path,
-            enabled=enabled == "on",
-            sort_order=sort_order,
+            enabled=parsed["enabled"],
+            sort_order=parsed["sort_order"],
         )
-        flash(request, "Кот добавлен.")
+        flash(request, _saved_cat_message("Кот добавлен.", image_path))
         return RedirectResponse("/cats", status_code=303)
 
     @app.get("/cats/{cat_id}", response_class=HTMLResponse)
@@ -227,59 +256,79 @@ def create_web_app() -> FastAPI:
         redirect = require_login(request)
         if redirect:
             return redirect
-        cat = await get_db().get_cat(cat_id)
-        if cat is None:
+        card = await get_db().get_cat_card(cat_id)
+        if card is None:
             flash(request, "Такого кота нет.", error=True)
             return RedirectResponse("/cats", status_code=303)
-        return render(request, "cat_form.html", cat=cat)
+        return render(
+            request,
+            "cat_form.html",
+            cat=card.cat,
+            form=_card_form_from_saved(card),
+        )
 
     @app.post("/cats/{cat_id}")
-    async def cat_update(
-        request: Request,
-        cat_id: int,
-        name: str = Form(...),
-        description: str = Form(""),
-        weight: int = Form(1),
-        sort_order: int = Form(0),
-        enabled: str | None = Form(None),
-        image: Annotated[UploadFile | None, File()] = None,
-        remove_image: str | None = Form(None),
-        csrf_token: str = Form(""),
-    ):
+    async def cat_update(request: Request, cat_id: int):
         blocked = reject_cross_site(request)
         if blocked:
             return blocked
-        csrf_block = reject_bad_csrf(request, csrf_token)
+        form = await request.form()
+        token = form.get("csrf_token")
+        csrf_block = reject_bad_csrf(request, str(token) if token is not None else None)
         if csrf_block:
             return csrf_block
         redirect = require_login(request)
         if redirect:
             return redirect
         db = get_db()
-        cat = await db.get_cat(cat_id)
-        if cat is None:
+        card = await db.get_cat_card(cat_id)
+        if card is None:
             flash(request, "Такого кота нет.", error=True)
             return RedirectResponse("/cats", status_code=303)
-        image_path = cat.image_path
-        if remove_image == "on":
+        parsed, error = _parse_card_form(form)
+        if error:
+            return render(
+                request,
+                "cat_form.html",
+                cat=card.cat,
+                form=_form_values(form),
+                flash={"message": error, "error": True},
+            )
+        image_path = card.cat.image_path
+        if str(form.get("remove_image") or "") == "on":
             image_path = None
         try:
-            uploaded = await save_upload(image)
+            uploaded = await save_upload(_upload_from_form(form))
         except ValueError as exc:
-            flash(request, str(exc), error=True)
-            return RedirectResponse(f"/cats/{cat_id}", status_code=303)
+            return render(
+                request,
+                "cat_form.html",
+                cat=card.cat,
+                form=_form_values(form),
+                flash={"message": str(exc), "error": True},
+            )
         if uploaded:
             image_path = uploaded
-        await db.update_cat(
+        await db.save_cat_card(
             cat_id=cat_id,
-            name=name.strip(),
-            description=description.strip(),
-            weight=weight,
+            name=parsed["name"],
+            character=parsed["character"],
+            main_phrase=parsed["main_phrase"],
+            extra_phrases=parsed["extra_phrases"],
+            forecast=parsed["forecast"],
+            stats=parsed["stats"],
+            weight=parsed["weight"],
             image_path=image_path,
-            enabled=enabled == "on",
-            sort_order=sort_order,
+            enabled=parsed["enabled"],
+            sort_order=parsed["sort_order"],
         )
-        flash(request, "Изменения сохранены. Бот подхватит их сразу.")
+        flash(
+            request,
+            _saved_cat_message(
+                "Изменения сохранены. Бот подхватит их сразу.",
+                uploaded,
+            ),
+        )
         return RedirectResponse("/cats", status_code=303)
 
     @app.post("/cats/{cat_id}/delete")
@@ -426,6 +475,244 @@ def create_web_app() -> FastAPI:
         return {"status": "ok"}
 
     return app
+
+
+def _saved_cat_message(prefix: str, image_path: str | None) -> str:
+    if image_path is None:
+        return prefix
+    size_kb = max(1, round(Path(image_path).stat().st_size / 1024))
+    return (
+        f"{prefix} Картинка сохранена как WEBP с исходными пропорциями, {size_kb} КБ."
+    )
+
+
+def _blank_card_form() -> dict:
+    """Return empty values for a new cat card form."""
+    return {
+        "name": "",
+        "character": "",
+        "main_phrase": "",
+        "extra_phrases": ["", ""],
+        "forecast": "",
+        "mood_min": "",
+        "mood_max": "",
+        "luck_min": "",
+        "luck_max": "",
+        "sanity_min": "",
+        "sanity_max": "",
+        "custom1_key": "",
+        "custom1_emoji": "",
+        "custom1_label": "",
+        "custom1_min": "",
+        "custom1_max": "",
+        "custom2_key": "",
+        "custom2_emoji": "",
+        "custom2_label": "",
+        "custom2_min": "",
+        "custom2_max": "",
+        "weight": "1",
+        "sort_order": "0",
+        "enabled": True,
+        "remove_image": False,
+    }
+
+
+def _card_form_from_saved(card: CatCard) -> dict:
+    """Fill the editor from a stored cat card."""
+    stats = {stat.stat_key: stat for stat in card.stats}
+    extras = list(card.extra_phrases) or ["", ""]
+    form = _blank_card_form()
+    form.update(
+        {
+            "name": card.cat.name,
+            "character": card.cat.character,
+            "main_phrase": card.main_phrase,
+            "extra_phrases": extras,
+            "forecast": card.forecast,
+            "weight": str(card.cat.weight),
+            "sort_order": str(card.cat.sort_order),
+            "enabled": card.cat.enabled,
+        }
+    )
+    mood = stats.get(BUILTIN_STATS[0][0])
+    luck = stats.get(BUILTIN_STATS[1][0])
+    sanity = stats.get(BUILTIN_STATS[2][0])
+    custom_stats = [
+        stat
+        for stat in card.stats
+        if stat.stat_key not in {STAT_MOOD, STAT_LUCK, STAT_SANITY}
+    ]
+    custom1 = custom_stats[0] if custom_stats else stats.get(STAT_CUSTOM_1)
+    custom2 = custom_stats[1] if len(custom_stats) > 1 else stats.get(STAT_CUSTOM_2)
+    if mood is not None:
+        form["mood_min"] = str(mood.min_percent)
+        form["mood_max"] = str(mood.max_percent)
+    if luck is not None:
+        form["luck_min"] = str(luck.min_percent)
+        form["luck_max"] = str(luck.max_percent)
+    if sanity is not None:
+        form["sanity_min"] = str(sanity.min_percent)
+        form["sanity_max"] = str(sanity.max_percent)
+    if custom1 is not None:
+        form["custom1_key"] = custom1.stat_key
+        form["custom1_emoji"] = custom1.emoji
+        form["custom1_label"] = custom1.label
+        form["custom1_min"] = str(custom1.min_percent)
+        form["custom1_max"] = str(custom1.max_percent)
+    if custom2 is not None:
+        form["custom2_key"] = custom2.stat_key
+        form["custom2_emoji"] = custom2.emoji
+        form["custom2_label"] = custom2.label
+        form["custom2_min"] = str(custom2.min_percent)
+        form["custom2_max"] = str(custom2.max_percent)
+    return form
+
+
+def _form_values(form: FormData) -> dict:
+    """Copy submitted card fields so a failed save can redisplay the form."""
+    extras = [str(value) for value in form.getlist("extra_phrases")]
+    values = _blank_card_form()
+    for key in values:
+        if key in {"extra_phrases", "enabled", "remove_image"}:
+            continue
+        values[key] = str(form.get(key) or "")
+    values["extra_phrases"] = extras or ["", ""]
+    values["enabled"] = str(form.get("enabled") or "") == "on"
+    values["remove_image"] = str(form.get("remove_image") or "") == "on"
+    return values
+
+
+def _upload_from_form(form: FormData) -> StarletteUploadFile | None:
+    upload = form.get("image")
+    if isinstance(upload, StarletteUploadFile):
+        return upload
+    return None
+
+
+def _parse_card_form(form: FormData) -> tuple[dict | None, str | None]:
+    """Validate required card fields and percent ranges."""
+    name = str(form.get("name") or "").strip()
+    character = str(form.get("character") or "").strip()
+    main_phrase = str(form.get("main_phrase") or "").strip()
+    forecast = str(form.get("forecast") or "").strip()
+    extra_phrases = [
+        str(value).strip()
+        for value in form.getlist("extra_phrases")
+        if str(value).strip()
+    ]
+    if not name:
+        return None, "Укажите имя кота."
+    if not character:
+        return None, "Укажите характер кота."
+    if not main_phrase:
+        return None, "Укажите главную фразу."
+    if not forecast:
+        return None, "Укажите прогноз."
+    try:
+        stats = _parse_stats(form)
+        weight = _parse_int(str(form.get("weight") or ""), "вес", minimum=1)
+        sort_order = _parse_int(
+            str(form.get("sort_order") or "0"),
+            "порядок",
+            minimum=None,
+        )
+    except ValueError as exc:
+        return None, str(exc)
+    return (
+        {
+            "name": name,
+            "character": character,
+            "main_phrase": main_phrase,
+            "extra_phrases": extra_phrases,
+            "forecast": forecast,
+            "stats": stats,
+            "weight": weight,
+            "sort_order": sort_order,
+            "enabled": str(form.get("enabled") or "") == "on",
+        },
+        None,
+    )
+
+
+def _parse_stats(form: FormData) -> list[CardStat]:
+    stats: list[CardStat] = []
+    prefixes = {
+        STAT_MOOD: "mood",
+        STAT_LUCK: "luck",
+        STAT_SANITY: "sanity",
+    }
+    for stat_key, emoji, label, sort_order in BUILTIN_STATS:
+        prefix = prefixes[stat_key]
+        min_percent, max_percent = _parse_range(
+            str(form.get(f"{prefix}_min") or ""),
+            str(form.get(f"{prefix}_max") or ""),
+            label,
+        )
+        stats.append(
+            CardStat(
+                stat_key=stat_key,
+                label=label,
+                emoji=emoji,
+                min_percent=min_percent,
+                max_percent=max_percent,
+                sort_order=sort_order,
+            )
+        )
+    for default_key, prefix, title, sort_order in (
+        (STAT_CUSTOM_1, "custom1", "первой своей характеристики", 40),
+        (STAT_CUSTOM_2, "custom2", "второй своей характеристики", 50),
+    ):
+        emoji = str(form.get(f"{prefix}_emoji") or "").strip()
+        label = str(form.get(f"{prefix}_label") or "").strip()
+        stat_key = str(form.get(f"{prefix}_key") or "").strip() or default_key
+        if not emoji:
+            raise ValueError(f"Укажите эмодзи {title}.")
+        if not label:
+            raise ValueError(f"Укажите название {title}.")
+        min_percent, max_percent = _parse_range(
+            str(form.get(f"{prefix}_min") or ""),
+            str(form.get(f"{prefix}_max") or ""),
+            label,
+        )
+        stats.append(
+            CardStat(
+                stat_key=stat_key,
+                label=label,
+                emoji=emoji,
+                min_percent=min_percent,
+                max_percent=max_percent,
+                sort_order=sort_order,
+            )
+        )
+    return stats
+
+
+def _parse_range(min_raw: str, max_raw: str, label: str) -> tuple[int, int]:
+    if not min_raw.strip() or not max_raw.strip():
+        raise ValueError(f"Укажите диапазон процентов для «{label}».")
+    min_percent = _parse_int(min_raw, f"минимум «{label}»", minimum=0, maximum=100)
+    max_percent = _parse_int(max_raw, f"максимум «{label}»", minimum=0, maximum=100)
+    if min_percent > max_percent:
+        raise ValueError(f"Минимум «{label}» не может быть больше максимума.")
+    return min_percent, max_percent
+
+
+def _parse_int(
+    raw: str,
+    label: str,
+    *,
+    minimum: int | None,
+    maximum: int | None = None,
+) -> int:
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"Поле «{label}» должно быть целым числом.") from exc
+    if minimum is not None and value < minimum:
+        raise ValueError(f"Поле «{label}» не может быть меньше {minimum}.")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"Поле «{label}» не может быть больше {maximum}.")
+    return value
 
 
 def _is_relative_to(path: Path, root: Path) -> bool:

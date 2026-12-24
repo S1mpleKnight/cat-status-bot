@@ -1,12 +1,11 @@
-"""Validate and normalize uploaded cat images."""
+"""Validate uploaded cat images and save them as WEBP files."""
 
 from __future__ import annotations
 
-import io
 import uuid
 from pathlib import Path
 
-from PIL import Image
+from app.images import prepare_card_image, prepare_sticker_image
 
 ALLOWED_IMAGE_TYPES = {
     "image/jpeg": ".jpg",
@@ -16,7 +15,8 @@ ALLOWED_IMAGE_TYPES = {
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 
-def _suffix_from_magic(data: bytes) -> str | None:
+def suffix_from_magic(data: bytes) -> str | None:
+    """Return a suffix when the bytes look like JPEG, PNG, or WEBP."""
     if data.startswith(b"\xff\xd8\xff"):
         return ".jpg"
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -26,50 +26,32 @@ def _suffix_from_magic(data: bytes) -> str | None:
     return None
 
 
-def _format_for_suffix(suffix: str) -> tuple[str, str]:
-    if suffix == ".jpg":
-        return "JPEG", "image/jpeg"
-    if suffix == ".png":
-        return "PNG", "image/png"
-    if suffix == ".webp":
-        return "WEBP", "image/webp"
-    raise ValueError("Можно загрузить только JPG, PNG или WEBP.")
-
-
-def save_validated_image(data: bytes, upload_dir: Path) -> str:
+def validate_image_bytes(data: bytes) -> None:
+    """Reject empty, oversized, or non-image uploads using magic bytes."""
     if len(data) > MAX_IMAGE_BYTES:
         raise ValueError("Картинка больше 5 МБ.")
     if not data:
         raise ValueError("Пустой файл.")
-    suffix = _suffix_from_magic(data)
-    if suffix is None:
-        raise ValueError("Можно загрузить только JPG, PNG или WEBP.")
-    allowed_suffixes = set(ALLOWED_IMAGE_TYPES.values())
-    if suffix not in allowed_suffixes:
+    suffix = suffix_from_magic(data)
+    if suffix is None or suffix not in set(ALLOWED_IMAGE_TYPES.values()):
         raise ValueError("Можно загрузить только JPG, PNG или WEBP.")
 
-    pil_format, _content_type = _format_for_suffix(suffix)
-    try:
-        with Image.open(io.BytesIO(data)) as image:
-            image.load()
-            if pil_format == "JPEG":
-                if image.mode not in {"RGB", "L"}:
-                    image = image.convert("RGB")
-                save_kwargs = {"format": "JPEG", "quality": 90, "optimize": True}
-            elif pil_format == "PNG":
-                save_kwargs = {"format": "PNG", "optimize": True}
-            else:
-                save_kwargs = {"format": "WEBP", "quality": 90, "method": 6}
-            buffer = io.BytesIO()
-            image.save(buffer, **save_kwargs)
-            out = buffer.getvalue()
-    except OSError as exc:
-        raise ValueError("Не удалось прочитать картинку.") from exc
 
-    if len(out) > MAX_IMAGE_BYTES:
-        raise ValueError("Картинка больше 5 МБ.")
-
+def save_sticker_upload(data: bytes, upload_dir: Path) -> str:
+    """Validate the upload, convert it to a 512px WEBP sticker, and save it."""
+    validate_image_bytes(data)
+    prepared = prepare_sticker_image(data)
     upload_dir.mkdir(parents=True, exist_ok=True)
-    path = upload_dir / f"{uuid.uuid4().hex}{suffix}"
-    path.write_bytes(out)
+    path = upload_dir / f"{uuid.uuid4().hex}.webp"
+    path.write_bytes(prepared)
+    return str(path)
+
+
+def save_card_upload(data: bytes, upload_dir: Path) -> str:
+    """Validate the upload, keep its proportions as WEBP, and save it."""
+    validate_image_bytes(data)
+    prepared = prepare_card_image(data)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    path = upload_dir / f"{uuid.uuid4().hex}.webp"
+    path.write_bytes(prepared)
     return str(path)

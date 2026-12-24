@@ -19,6 +19,7 @@ def validate_security_config(
     admin_password: str,
     session_secret: str,
 ) -> None:
+    """Reject weak or missing admin credentials before the process starts."""
     problems: list[str] = []
     if not admin_password.strip():
         problems.append("ADMIN_PASSWORD is required")
@@ -43,6 +44,7 @@ def validate_security_config(
 
 
 def passwords_match(provided: str, expected: str) -> bool:
+    """Compare passwords in constant time after UTF-8 encoding."""
     return secrets.compare_digest(
         provided.encode("utf-8"),
         expected.encode("utf-8"),
@@ -50,12 +52,14 @@ def passwords_match(provided: str, expected: str) -> bool:
 
 
 def is_loopback_client(request: Request) -> bool:
+    """Return True when the request comes from the local loopback interface."""
     if request.client is None:
         return False
     return request.client.host in {"127.0.0.1", "::1"}
 
 
 def client_ip(request: Request) -> str:
+    """Return the best-effort client IP, including common proxy headers."""
     cf = request.headers.get("cf-connecting-ip")
     if cf:
         return cf.strip()
@@ -68,6 +72,7 @@ def client_ip(request: Request) -> str:
 
 
 def request_is_https(request: Request) -> bool:
+    """Return True when the request used HTTPS directly or via a proxy."""
     if request.url.scheme == "https":
         return True
     proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
@@ -75,6 +80,7 @@ def request_is_https(request: Request) -> bool:
 
 
 def ensure_csrf_token(session: dict) -> str:
+    """Return the session CSRF token, creating one when it is missing."""
     token = session.get("csrf_token")
     if not isinstance(token, str) or not token:
         token = secrets.token_urlsafe(32)
@@ -83,6 +89,7 @@ def ensure_csrf_token(session: dict) -> str:
 
 
 def csrf_valid(request: Request, form_token: str | None) -> bool:
+    """Return True when the form token matches the session CSRF token."""
     if not form_token:
         return False
     session_token = request.session.get("csrf_token")

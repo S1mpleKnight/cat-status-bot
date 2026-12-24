@@ -7,6 +7,11 @@ __pycache__/
 .mypy_cache/
 data/*.db
 data/*.db-journal
+data/*.db-wal
+data/*.db-shm
 data/uploads/
+data/backups/
 *.log
 .DS_Store
+
+data/deploy-backups/

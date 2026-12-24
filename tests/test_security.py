@@ -10,6 +10,7 @@ from app.security import (
     passwords_match,
     validate_security_config,
 )
+from app.web.uploads import suffix_from_magic, validate_image_bytes
 from starlette.requests import Request
 
 
@@ -82,3 +83,15 @@ def test_startup_validation_missing_secrets(monkeypatch: pytest.MonkeyPatch):
             session_secret=settings.session_secret,
         )
     get_settings.cache_clear()
+
+
+def test_magic_bytes_accept_jpeg_png_webp():
+    assert suffix_from_magic(b"\xff\xd8\xff" + b"\x00" * 8) == ".jpg"
+    assert suffix_from_magic(b"\x89PNG\r\n\x1a\n" + b"\x00" * 4) == ".png"
+    assert suffix_from_magic(b"RIFF" + b"\x00" * 4 + b"WEBP") == ".webp"
+    assert suffix_from_magic(b"not-an-image") is None
+
+
+def test_validate_image_bytes_rejects_non_image():
+    with pytest.raises(ValueError, match="JPG, PNG или WEBP"):
+        validate_image_bytes(b"<html>not an image</html>")

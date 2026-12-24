@@ -14,6 +14,8 @@ MAX_LOCK_SECONDS = 3600
 
 @dataclass(frozen=True)
 class LoginLimitStatus:
+    """Whether a login attempt is allowed and how long to wait if not."""
+
     allowed: bool
     retry_after_seconds: int | None = None
 
@@ -29,6 +31,7 @@ def _lock_duration_seconds(failure_count: int) -> int:
 
 
 async def check_login_allowed(db: Database, client_ip: str) -> LoginLimitStatus:
+    """Return whether this client may attempt to log in."""
     failure_count, locked_until = await db.get_login_attempt(client_ip)
     if locked_until:
         until = _parse_iso(locked_until)
@@ -41,6 +44,7 @@ async def check_login_allowed(db: Database, client_ip: str) -> LoginLimitStatus:
 
 
 async def record_failed_login(db: Database, client_ip: str) -> LoginLimitStatus:
+    """Record a failed login and lock the client after repeated failures."""
     failure_count, _locked_until = await db.get_login_attempt(client_ip)
     failure_count += 1
     lock_until: str | None = None
@@ -57,4 +61,5 @@ async def record_failed_login(db: Database, client_ip: str) -> LoginLimitStatus:
 
 
 async def reset_login_attempts(db: Database, client_ip: str) -> None:
+    """Clear stored login failures after a successful login."""
     await db.clear_login_attempt(client_ip)

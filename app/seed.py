@@ -1,102 +1,64 @@
-"""Default cat deck used on the first launch."""
+"""Replace the old deck with the 32-cat catalog on first launch."""
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
+from app.catalog import DECK_CATALOG, MEMCAT_32
 from app.config import get_settings
-from app.db import Database
+from app.db import Database, ForecastDraft, PhraseDraft, StatDraft
 
-DEFAULT_CATS = [
-    {
-        "name": "Сонный кот",
-        "description": (
-            "Сегодня можно всё делать медленно: моргать, пить чай и не отвечать сразу."
-        ),
-        "weight": 3,
-        "image": "sleepy.png",
-        "sort_order": 10,
-    },
-    {
-        "name": "Охотник",
-        "description": "Фокус как лазерная указка: цель видна, остальное — фон.",
-        "weight": 2,
-        "image": "hunter.png",
-        "sort_order": 20,
-    },
-    {
-        "name": "Диванный философ",
-        "description": (
-            "Сначала подумать, потом ещё раз подумать, потом решить, "
-            "что диван тоже считается."
-        ),
-        "weight": 2,
-        "image": "philosopher.png",
-        "sort_order": 30,
-    },
-    {
-        "name": "Пушистый хаос",
-        "description": "Планы были. Потом появился клубок. Дальше вы знаете.",
-        "weight": 2,
-        "image": "chaos.png",
-        "sort_order": 40,
-    },
-    {
-        "name": "Король подоконника",
-        "description": "Наблюдать за миром свысока — тоже работа, и сегодня она ваша.",
-        "weight": 2,
-        "image": "windowsill.png",
-        "sort_order": 50,
-    },
-    {
-        "name": "Ночной дозор",
-        "description": (
-            "Днём тихо, вечером идеи. Не спорьте с внутренним котом после заката."
-        ),
-        "weight": 2,
-        "image": "night.png",
-        "sort_order": 60,
-    },
-    {
-        "name": "Мурчащий дипломат",
-        "description": (
-            "Сегодня получается мирить людей, даже если сами вы просто хотели тишины."
-        ),
-        "weight": 2,
-        "image": "diplomat.png",
-        "sort_order": 70,
-    },
-    {
-        "name": "Кот-бариста",
-        "description": (
-            "Кофе, точные движения и лёгкое презрение к суете. "
-            "Рабочий день можно начинать."
-        ),
-        "weight": 2,
-        "image": "barista.png",
-        "sort_order": 80,
-    },
-]
+logger = logging.getLogger(__name__)
 
 
 async def seed_defaults(db: Database) -> None:
-    if await db.count_cats() > 0:
+    """Seed the 32-cat deck once, then leave later edits untouched."""
+    if await db.catalog_is_current():
         return
-    settings = get_settings()
-    seed_dir = settings.seed_image_dir
-    for item in DEFAULT_CATS:
+    await db.apply_catalog_settings_migration()
+    await db.delete_all_cats_and_rolls()
+    seed_dir = get_settings().seed_image_dir
+    for item in MEMCAT_32:
         image_path = None
         candidate = seed_dir / item["image"]
         if candidate.exists():
             image_path = str(candidate)
+        else:
+            logger.warning("Seed image missing: %s", candidate)
+        phrases = [
+            PhraseDraft(kind="main", body=item["phrase_main"], sort_order=10),
+            *[
+                PhraseDraft(kind="extra", body=body, sort_order=(index + 2) * 10)
+                for index, body in enumerate(item["phrases_extra"])
+            ],
+        ]
+        forecasts = [ForecastDraft(body=item["forecast"], sort_order=10)]
+        stats = [
+            StatDraft(
+                stat_key=stat["stat_key"],
+                label=stat["label"],
+                emoji=stat["emoji"],
+                min_percent=stat["min_percent"],
+                max_percent=stat["max_percent"],
+                sort_order=stat["sort_order"],
+            )
+            for stat in item["stats"]
+        ]
         await db.create_cat(
             name=item["name"],
-            description=item["description"],
-            weight=item["weight"],
+            description=item["character"],
+            character=item["character"],
+            catalog_no=item["catalog_no"],
+            weight=1,
             image_path=image_path,
             enabled=True,
             sort_order=item["sort_order"],
+            phrases=phrases,
+            forecasts=forecasts,
+            stats=stats,
         )
+    await db.set_setting("deck_catalog", DECK_CATALOG)
 
 
 def seed_image_path(filename: str) -> Path:

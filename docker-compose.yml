@@ -1,6 +1,8 @@
 services:
   catbot:
     build: .
+    image: cat-status-bot
+    container_name: cat-status-bot
     restart: unless-stopped
     env_file:
       - .env
@@ -9,10 +11,23 @@ services:
       WEB_PORT: 8741
       DATABASE_PATH: /data/catbot.db
       UPLOAD_DIR: /data/uploads
+      BACKUP_DIR: /data/backups
     ports:
       - "8741:8741"
     volumes:
       - catbot-data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8741/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
 volumes:
   catbot-data:

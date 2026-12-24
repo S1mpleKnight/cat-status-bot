@@ -12,7 +12,7 @@
 <div class="card">
   <h2>Как пользоваться</h2>
   <p>В группе или личке участник пишет <code>/cat</code>. Бот один раз выбирает кота и держит его до полуночи по поясу <b>{{ timezone }}</b>.</p>
-  <p class="muted">Картинки и тексты меняются здесь и сразу действуют для следующих ответов бота.</p>
+  <p class="muted">Новая картинка сохраняется как WEBP с исходными пропорциями. Бот подхватывает её сразу.</p>
 </div>
 <div class="card" style="margin-top: 16px;">
   <h2>Последние выпадения</h2>
@@ -22,10 +22,10 @@
       <tbody>
       {% for row in overview.recent %}
         <tr>
-          <td>{{ row.roll_date }}</td>
-          <td>{{ row.display_name }}</td>
-          <td>{{ row.chat_title or "личный чат" }}</td>
-          <td>{{ row.cat_name }}</td>
+          <td data-label="Дата">{{ row.roll_date }}</td>
+          <td data-label="Кто">{{ row.display_name }}</td>
+          <td data-label="Чат">{{ row.chat_title or "личный чат" }}</td>
+          <td data-label="Кот">{{ row.cat_name }}</td>
         </tr>
       {% endfor %}
       </tbody>
